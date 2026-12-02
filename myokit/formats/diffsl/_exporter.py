@@ -66,7 +66,7 @@ class DiffSLExporter(myokit.formats.Exporter):
             preferred units for voltage (mV), current (A/F), and time (ms).
         ``inputs``
             Optional list of model variables to include in the input parameter
-            list (in = [ ... ]). If ``None`` (default), an empty input list
+            list (in_i { ... }). If ``None`` (default), no input list
             will be generated. All input variables must be constants.
         ``outputs``
             Optional list of model variables to include in the output list
@@ -367,9 +367,9 @@ class DiffSLExporter(myokit.formats.Exporter):
         export_lines.append('*/')
         export_lines.append('')
 
-        # Add input parameter block
-        export_lines.append('/* Input parameters */')
+        # Add input parameter block (omitted if there are no inputs)
         if inputs:
+            export_lines.append('/* Input parameters */')
             export_lines.append('in_i {')
             for v in inputs:
                 lhs = self._var_name(v)
@@ -378,9 +378,7 @@ class DiffSLExporter(myokit.formats.Exporter):
                 unit = '' if v.unit() is None else f' {v.unit()}'
                 export_lines.append(f'{tab}{lhs} = {rhs}, /* {qname}{unit} */')
             export_lines.append('}')
-        else:
-            export_lines.append('in_i { }')
-        export_lines.append('')
+            export_lines.append('')
 
         phases = None
         initial_levels = None
