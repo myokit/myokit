@@ -5,6 +5,7 @@ This page lists the main changes made to Myokit in each release.
 ## Unreleased
 - Added
 - Changed
+  - [#XXXX](https://github.com/myokit/myokit/pull/XXXX) The DiffSL exporter no longer writes an empty `in_i { }` tensor when no inputs are given.
 - Deprecated
 - Removed
 - Fixed
