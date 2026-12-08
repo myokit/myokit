@@ -251,7 +251,7 @@ def load_atf(path=None, *, filename=None):
     """
     Reads an ATF file and returns its data as a :class:`myokit.DataLog`.
     """
-    # Deprecated since 2026-10-30
+    # Argument `filename` is deprecated since 2026-10-30
     # When removing, remove =None too, as path can no longer be None.
     if filename is not None:
         if path is None:
