@@ -8,7 +8,7 @@
 import datetime
 import unittest
 
-#import numpy as np
+import numpy as np
 from shared import DIR_DATA, WarningCollector
 
 import myokit
@@ -21,8 +21,7 @@ class HekaTestSuite:
     Tests the HEKA format reader using a specially designed set of "pulses" and
     protocols.
     """
-    path_dat = None
-    path_mat = None
+    path = None
 
     def check_root(self, root, version_str, time_str, tz_str):
         """
@@ -31,9 +30,9 @@ class HekaTestSuite:
         """
 
         # Test path
-        self.assertEqual(root.path(), str(self.path_dat))
+        self.assertEqual(root.path(), str(self.path))
         with WarningCollector() as c:
-            self.assertEqual(root.filename(), self.path_dat.name)
+            self.assertEqual(root.filename(), self.path.name)
         self.assertIn('eprecated', c.text())
 
         # Test version
@@ -134,14 +133,14 @@ class HekaTestSuite:
             rs, rs_alpha, rs_beta=None,
             vc_gain=1, cc_gain=1, v_hold=0, i_hold=0, v_off=0, v_ljp=0,
             c_fast_on=True, c_slow_on=True, c_slow_range=heka.CSlowRange.pF100,
-            c_slow_auto=(5, 10, 8),
+            c_slow_pulse=(5, 10, 8),
             rs_on=True, rs_tau=0.1,
             f1=heka.Filter1Setting.BESSEL_10K,
             f1_str='Bessel 10 kHz',
             f2_type=heka.Filter2Type.BESSEL,
-            f2_combi=1, # TODO
-            f2_solo=1,  # TODO
-            f2_str='',  # TODO
+            f2_combi=2.9,
+            f2_solo=3.030218661045474,
+            f2_str='Bessel 2.9 kHz combined, 3.03 kHz f2-only',
             fs=heka.StimulusFilterSetting.BW20,
             fs_str='Bessel 20 us (on)',
             ):
@@ -151,32 +150,37 @@ class HekaTestSuite:
         if rs_beta is None:
             rs_beta = rs_alpha
 
-        self.assertEqual(state.current_gain(), vc_gain)
-        self.assertEqual(state.current_clamp_stimulus_gain(), cc_gain)
+        self.assertFlequal(state.current_gain(), vc_gain)
+        self.assertFlequal(state.current_clamp_stimulus_gain(), cc_gain)
 
-        self.assertEqual(state.v_hold(), v_hold)
-        self.assertEqual(state.v_off(), v_off)
-        self.assertEqual(state.ljp(), v_ljp)
-        self.assertEqual(state.i_hold(), i_hold)
+        self.assertFlequal(state.v_hold(), v_hold)
+        self.assertFlequal(state.v_off(), v_off)
+        self.assertFlequal(state.ljp(), v_ljp)
+        self.assertFlequal(state.i_hold(), i_hold)
 
         self.assertEqual(state.c_fast_enabled(), c_fast_on)
-        self.assertEqual(state.c_fast(), c_fast)
-        self.assertEqual(state.c_fast_detailed(), (c_fast1, c_fast2, c_fast3))
+        self.assertFlequal(state.c_fast(), c_fast)
+        self.assertFlequal(state.c_fast_detailed()[0], c_fast1)
+        self.assertFlequal(state.c_fast_detailed()[1], c_fast2)
+        self.assertFlequal(state.c_fast_detailed()[2], c_fast3)
 
-        self.assertEqual(state.c_slow(), c_slow)
+        self.assertFlequal(state.c_slow(), c_slow)
         self.assertEqual(state.c_slow_enabled(), c_slow_on)
         self.assertEqual(state.c_slow_range(), c_slow_range)
-        self.assertEqual(state.c_slow_auto_settings(), c_slow_auto)
+        self.assertFlequal(state.c_slow_auto_settings()[0], c_slow_pulse[0])
+        self.assertFlequal(state.c_slow_auto_settings()[1], c_slow_pulse[1])
+        self.assertFlequal(state.c_slow_auto_settings()[2], c_slow_pulse[2])
 
-        self.assertEqual(state.r_series(), rs)
-        self.assertEqual(state.r_series_fraction(), 0)
+        self.assertFlequal(state.r_series(), rs)
+        self.assertFlequal(state.r_series_fraction(), rs_alpha)
         self.assertEqual(state.r_series_enabled(), rs_on)
-        self.assertEqual(state.r_series_tau(), rs_tau)
-        # TODO prediction
+        self.assertFlequal(state.r_series_tau(), rs_tau)
 
         self.assertEqual(state.filter1(), f1)
         self.assertEqual(state.filter1_str(), f1_str)
-        self.assertEqual(state.filter2(), (f2_type, f2_combi, f2_solo))
+        self.assertFlequal(state.filter2()[0], f2_type)
+        self.assertFlequal(state.filter2()[1], f2_combi)
+        self.assertFlequal(state.filter2()[2], f2_solo)
         self.assertEqual(state.filter2_str(), f2_str)
         self.assertEqual(state.stimulus_filter(), fs)
         self.assertEqual(state.stimulus_filter_str(), fs_str)
@@ -203,7 +207,6 @@ class HekaTestSuite:
         eq &= a.r_series() == b.r_series()
         eq &= a.r_series_fraction() == b.r_series_fraction()
         eq &= a.r_series_tau() == b.r_series_tau()
-        # TODO prediction
 
         eq &= a.filter1_str() == b.filter1_str()
         eq &= a.filter2_str() == b.filter2_str()
@@ -227,7 +230,22 @@ class HekaTestSuite:
         self.assertFlequal(trace.r_seal(), r_seal)
         self.assertFlequal(trace.r_pipette(), r_pipette)
 
+    def check_against_reference(self, series, iseries, tol=2e-4, vclamp=True):
+        """ Compare with reference file created with original software """
 
+        path = self.path.parent / f'{self.path.stem}_series_{iseries + 1}.zip'
+        d = myokit.DataLog.load(path).npview()
+        fs = [1e12, 1e3] if vclamp else [1e3, 1e12]
+        for i, sweep in enumerate(series):
+            for j, trace in enumerate(sweep):
+                x = (d[f'ch{j}', i] - trace.values()) * fs[j]
+                self.assertLess(np.max(np.abs(x)), 2e-4)
+
+        ta = d.time()
+        tb = trace.times()
+        # Remove silly offsets if present
+        tb -= tb[0]
+        self.assertLess(np.max(np.abs(ta - tb)), 1e-15)
 
 
 class HekTestSet1(HekaTestSuite, unittest.TestCase):
@@ -239,12 +257,12 @@ class HekTestSet1(HekaTestSuite, unittest.TestCase):
 
     Values validated against those shown in Parameters window.
     """
-    path_dat = DIR_DATA / 'heka' / '20261204_04.dat'
-    path_mat = DIR_DATA / 'heka' / '20261204_04.mat'
+    path = DIR_DATA / 'heka' / '20261204_04.dat'
+    root = None
 
     @classmethod
     def setUpClass(cls):
-        cls.root = heka.PatchMasterFile(cls.path_dat)
+        cls.root = heka.PatchMasterFile(cls.path)
 
     @classmethod
     def tearDownClass(cls):
@@ -265,23 +283,43 @@ class HekTestSet1(HekaTestSuite, unittest.TestCase):
         self.check_group(self.root[0], 'E-261', 261)
 
     def test_run1(self):
+        # Tests the first series in the file.
+        #
+        #  PGF     : unit-test-1
+        #  Gain    : 0.5 mV/pA
+        #  CC-gain : 1.0 pA/mV
+        #  Rs      : 20 MOhm
+        #  Rs comp : off
+        #  Cs      : 50 pF
+        #  Cs comp : off
+        #  Cf      : Close to zero
+        #  LJP     : 0 mV
+        #  Vzero   : 0 mV
+        #  Vhold   : 0 mV
+        #  F1      : Bessel 100 kHz
+        #  F2      : Butterworth 10kHz
+        #  Fs      : 20 us
+        #
 
         # Series
-        series = self.root[0].series('unit-test-1', 0)
+        iseries = 0
+        series = self.root[0].series('unit-test-1', iseries)
         self.check_series(series, 'unit-test-1', 3,
                           '2026-12-04 11:32:54.080843+00:00')
 
         # Amplifier states
+        rs = 20.00158481169077
+        cs = 50
         kw = dict(
             vc_gain=0.5,
             c_fast=0.00956867964291454,
             c_fast1=0.00478433982145727,
             c_fast2=0.00478433982145727,
             c_fast3=2.0000019949504804,
-            c_slow=50,
+            c_slow=cs,
             c_slow_on=False,
             c_slow_range=heka.CSlowRange.OFF,
-            rs=20.00158481169077,
+            rs=rs,
             rs_on=False,
             rs_tau=0,
             rs_alpha=0,
@@ -312,32 +350,307 @@ class HekTestSet1(HekaTestSuite, unittest.TestCase):
         labels = ['Imon-1', 'Vmon-1']
         units = [myokit.units.A, myokit.units.V]
         for i, sweep in enumerate(series):
-            for j, (trace, label, unit) in enumerate(zip(sweep, labels,units)):
+            for j, (tr, label, unit) in enumerate(zip(sweep, labels, units)):
                 with self.subTest(series=i, sweep=j):
                     self.check_trace(
-                        trace, label, unit, n_samples=1200, duration=0.03,
-                        c_slow=0,                    # Confirmed value
-                        r_series=20.00158481169077,  # Confirmed value
+                        tr, label, unit, n_samples=1200, duration=0.03,
+                        c_slow=0, r_series=rs,
                         r_seal=92.34098484513366,    # Confirmed value
                         r_pipette=0,                 # Confirmed value
                     )
 
+        # Numerically check against reference
+        self.check_against_reference(series, iseries)
+
+    def test_run2(self):
+        # Tests the second series in the file. Changes listed below
+        #
+        #  PGF     : unit-test-1
+        #  Gain    : 5 mV/pA
+        #  LJP     : 1.2 mV
+        #  Vzero   : -3.4 mV
+        #  Rs      : 27 MOhm
+        #  Rs comp : 70%, tau 100 us  (but prediction at 40)
+        #  Cs      : 15 pF
+        #  Cs comp : On, auto range 30pF
+        #  F1      : Bessel 10 kHz (set by Rs tau)
+        #  F2      : Bessel 5 kHz
+        #  Modified C-slow auto pulse settings: 6, 9, 4
+        #
+
+        # Series
+        iseries = 1
+        series = self.root[0].series('unit-test-1', iseries)
+        self.check_series(series, 'unit-test-1', 3,
+                          '2026-12-04 11:33:30.702964+00:00')
+
+        # Amplifier states
+        rs = 27.00187050455457
+        cs = 14.983847497876173
+        kw = dict(
+            vc_gain=5,
+            v_off=-3.399999999999986,
+            v_ljp=1.2,
+            c_fast=0.00956867964291454,
+            c_fast1=0.00478433982145727,
+            c_fast2=0.00478433982145727,
+            c_fast3=2.0000019949504804,
+            c_slow=cs,
+            c_slow_range=heka.CSlowRange.pF30,
+            c_slow_pulse=(6, 9, 4),
+            rs=rs,
+            rs_tau=100,
+            # Reported as 0.4 in PatchMaster too. Not sure if protocol wrong or
+            # if stored wrong.
+            rs_alpha=0.4,
+            f1=heka.Filter1Setting.BESSEL_10K,
+            f1_str='Bessel 10 kHz',
+            f2_type=heka.Filter2Type.BESSEL,
+            f2_combi=5,
+            f2_solo=5.773502691896256,
+            f2_str='Bessel 5 kHz combined, 5.77 kHz f2-only',
+        )
+        self.check_amp_state(series.amplifier_state(), **kw)
+
+        # Check first in multi-amp array matches
+        multiple = series.amplifier_states()
+        self.assertEqual(len(multiple), 2)
+        with self.subTest(amplifier_states_index=0):
+            self.check_amp_state(multiple[0], **kw)
+
+        # Check second does not
+        self.assertAmpStatesDifferent(*multiple)
+
+        # Sweeps (meta data)
+        self.check_sweep(series[0], '2026-12-04 11:33:30.702964+00:00')
+        self.check_sweep(series[1], '2026-12-04 11:33:30.807083+00:00')
+        self.check_sweep(series[2], '2026-12-04 11:33:30.911294+00:00')
+
+        # Traces, meta data
+        labels = ['Imon-1', 'Vmon-1']
+        units = [myokit.units.A, myokit.units.V]
+        for i, sweep in enumerate(series):
+            for j, (trace, label, unit) in enumerate(zip(sweep, labels,units)):
+                with self.subTest(series=i, sweep=j):
+                    self.check_trace(
+                        trace, label, unit, n_samples=1200, duration=0.03,
+                        c_slow=cs, r_series=rs,
+                        r_seal=92.34098484513366,    # Confirmed value
+                        r_pipette=0,                 # Confirmed value
+                    )
+
+        # Numerically check against reference
+        self.check_against_reference(series, iseries)
+
+    def test_run3(self):
+        # Tests the third series in the file. Changes listed below
+        #
+        #  PGF     : unit-test-1
+        #  Rs      : 30.8 MOhm
+        #  Rs comp : 30%, tau 10 us  (prediction at same)
+        #  Cs      : 56 pF
+        #  Cs comp : On, auto range 100pF
+        #  F1      : Bessel 10 kHz (set by Rs tau)
+        #  F2      : Bessel 2.9 kHz
+        #
+
+        # Series
+        iseries = 2
+        series = self.root[0].series('unit-test-1', iseries)
+        self.check_series(series, 'unit-test-1', 3,
+                          '2026-12-04 11:34:25.986433+00:00')
+
+        # Amplifier states
+        rs = 30.798668960544276
+        cs = 56.13071275851399
+        kw = dict(
+            vc_gain=5,
+            c_fast=3.2287840309115485,
+            c_fast1=2.807762126623309,
+            c_fast2=0.4210219042882397,
+            c_fast3=7.500007310533873,
+            c_slow=cs,
+            c_slow_range=heka.CSlowRange.pF100,
+            rs=rs,
+            rs_tau=10,
+            rs_alpha=0.2997473798469743,
+            f1=heka.Filter1Setting.BESSEL_10K,
+            f1_str='Bessel 10 kHz',
+            f2_type=heka.Filter2Type.BESSEL,
+            f2_combi=2.9,
+            f2_solo=3.030218661045474,
+            f2_str='Bessel 2.9 kHz combined, 3.03 kHz f2-only',
+        )
+        self.check_amp_state(series.amplifier_state(), **kw)
+
+        # Check first in multi-amp array matches
+        multiple = series.amplifier_states()
+        self.assertEqual(len(multiple), 2)
+        with self.subTest(amplifier_states_index=0):
+            self.check_amp_state(multiple[0], **kw)
+
+        # Check second does not
+        self.assertAmpStatesDifferent(*multiple)
+
+        # Sweeps (meta data)
+        self.check_sweep(series[0], '2026-12-04 11:34:25.986433+00:00')
+        self.check_sweep(series[1], '2026-12-04 11:34:26.090317+00:00')
+        self.check_sweep(series[2], '2026-12-04 11:34:26.194353+00:00')
+
+        # Traces, meta data
+        labels = ['Imon-1', 'Vmon-1']
+        units = [myokit.units.A, myokit.units.V]
+        for i, sweep in enumerate(series):
+            for j, (trace, label, unit) in enumerate(zip(sweep, labels,units)):
+                with self.subTest(series=i, sweep=j):
+                    self.check_trace(
+                        trace, label, unit, n_samples=1200, duration=0.03,
+                        c_slow=cs, r_series=rs,
+                        r_seal=92.34098484513366,    # Confirmed value
+                        r_pipette=0,                 # Confirmed value
+                    )
+
+    def test_run4(self):
+        # Tests the fourth series in the file. Changes listed below
+        #
+        #  PGF     : unit-test-1
+        #  Rs comp : 15%, tau 5 us  (prediction at same)
+        #  Cs comp : On, auto range 1000pF
+        #  F1      : Bessel 30 kHz (set by Rs tau)
+        #
+
+        # Series
+        iseries = 3
+        series = self.root[0].series('unit-test-1', iseries)
+        self.check_series(series, 'unit-test-1', 3,
+                          '2026-12-04 11:35:45.671772+00:00')
+
+        # Amplifier states
+        rs = 30.80602244897537
+        cs = 56.124020557866054
+        kw = dict(
+            vc_gain=5,
+            c_fast=3.2287840309115485,
+            c_fast1=2.807762126623309,
+            c_fast2=0.4210219042882397,
+            c_fast3=7.500007310533873,
+            c_slow=cs,
+            c_slow_range=heka.CSlowRange.pF1000,
+            rs=rs,
+            rs_tau=5,
+            rs_alpha=0.14983791463160054,
+            f1=heka.Filter1Setting.BESSEL_30K,
+            f1_str='Bessel 30 kHz',
+            f2_type=heka.Filter2Type.BESSEL,
+            f2_combi=2.899999999999999,
+            f2_solo=2.9136451490143345,
+            f2_str='Bessel 2.9 kHz combined, 2.91 kHz f2-only',
+        )
+        self.check_amp_state(series.amplifier_state(), **kw)
+
+        # Check first in multi-amp array matches
+        multiple = series.amplifier_states()
+        self.assertEqual(len(multiple), 2)
+        with self.subTest(amplifier_states_index=0):
+            self.check_amp_state(multiple[0], **kw)
+
+        # Check second does not
+        self.assertAmpStatesDifferent(*multiple)
+
+        # Sweeps (meta data)
+        self.check_sweep(series[0], '2026-12-04 11:35:45.671772+00:00')
+        self.check_sweep(series[1], '2026-12-04 11:35:45.775809+00:00')
+        self.check_sweep(series[2], '2026-12-04 11:35:45.879590+00:00')
+
+        # Traces, meta data
+        labels = ['Imon-1', 'Vmon-1']
+        units = [myokit.units.A, myokit.units.V]
+        for i, sweep in enumerate(series):
+            for j, (trace, label, unit) in enumerate(zip(sweep, labels,units)):
+                with self.subTest(series=i, sweep=j):
+                    self.check_trace(
+                        trace, label, unit, n_samples=1200, duration=0.03,
+                        c_slow=cs, r_series=rs,
+                        r_seal=92.34098484513366,    # Confirmed value
+                        r_pipette=0,                 # Confirmed value
+                    )
+
+        # Numerically check against reference
+        self.check_against_reference(series, iseries)
+
+    def test_run5(self):
+        # Tests the fith series in the file. Changes listed below
+        #
+        #  PGF     : unit-test-1
+        #  Rs comp : 5%, tau 2 us  (prediction at same)
+        #  F1      : HQ 30 kHz (set by Rs tau)
+        #  Fs      : Fast
+        #
+
+        # Series
+        iseries = 4
+        series = self.root[0].series('unit-test-1', iseries)
+        self.check_series(series, 'unit-test-1', 3,
+                          '2026-12-04 11:35:57.620459+00:00')
+
+        # Amplifier states
+        rs = 30.80602244897537
+        cs = 56.124020557866054
+        kw = dict(
+            vc_gain=5,
+            c_fast=3.2287840309115485,
+            c_fast1=2.807762126623309,
+            c_fast2=0.4210219042882397,
+            c_fast3=7.500007310533873,
+            c_slow=cs,
+            c_slow_range=heka.CSlowRange.pF1000,
+            rs=rs,
+            rs_tau=2,
+            rs_alpha=0.049698714258996225,
+            f1=heka.Filter1Setting.HQ_30K,
+            f1_str='HQ 30 kHz',
+            f2_type=heka.Filter2Type.BESSEL,
+            f2_combi=2.899999999999999,
+            f2_solo=2.9136451490143345,
+            f2_str='Bessel 2.9 kHz combined, 2.91 kHz f2-only',
+            fs=heka.StimulusFilterSetting.BW2,
+            fs_str='Bessel 2 us (off)'
+        )
+        self.check_amp_state(series.amplifier_state(), **kw)
+
+        # Check first in multi-amp array matches
+        multiple = series.amplifier_states()
+        self.assertEqual(len(multiple), 2)
+        with self.subTest(amplifier_states_index=0):
+            self.check_amp_state(multiple[0], **kw)
+
+        # Check second does not
+        self.assertAmpStatesDifferent(*multiple)
+
+        # Sweeps (meta data)
+        self.check_sweep(series[0], '2026-12-04 11:35:57.620459+00:00')
+        self.check_sweep(series[1], '2026-12-04 11:35:57.724830+00:00')
+        self.check_sweep(series[2], '2026-12-04 11:35:57.829061+00:00')
+
+        # Traces, meta data
+        labels = ['Imon-1', 'Vmon-1']
+        units = [myokit.units.A, myokit.units.V]
+        for i, sweep in enumerate(series):
+            for j, (trace, label, unit) in enumerate(zip(sweep, labels,units)):
+                with self.subTest(series=i, sweep=j):
+                    self.check_trace(
+                        trace, label, unit, n_samples=1200, duration=0.03,
+                        c_slow=cs, r_series=rs,
+                        r_seal=92.34098484513366,    # Confirmed value
+                        r_pipette=0,                 # Confirmed value
+                    )
+
+        # Numerically check against reference
+        self.check_against_reference(series, iseries)
+
 
 
         '''
-
-        # Test run2
-        s = group.series('unit-test-1', 1)
-        self.assertEqual(str(s), 'unit-test-1 (3 sweeps)')
-
-        # Test run3
-        s = group.series('unit-test-1', 2)
-        self.assertEqual(str(s), 'unit-test-1 (3 sweeps)')
-
-        # Test run4
-        s = group.series('unit-test-1', 3)
-        self.assertEqual(str(s), 'unit-test-1 (3 sweeps)')
-
         # Test run5
         s = group.series('unit-test-1', 4)
         self.assertEqual(str(s), 'unit-test-1 (3 sweeps)')
@@ -357,11 +670,6 @@ class HekTestSet1(HekaTestSuite, unittest.TestCase):
         # Test run9: Incomplete run
         s = group.series('unit-test-5', 0)
         self.assertEqual(str(s), 'unit-test-5 (partial: 1 out of 10 sweeps)')
-
-
-
-
-
 
     '''
 
