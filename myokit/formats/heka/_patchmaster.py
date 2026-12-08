@@ -122,10 +122,8 @@ class PatchMasterFile:
 
     """
     def __init__(self, path=None, *, filepath=None):
-        warnings.warn(
-            'PatchMaster file reading is new: There are no unit tests yet.')
 
-        # Deprecated since 2026-10-30
+        # Arg "filepath" is deprecated since 2026-10-30
         # When removing, remove =None too, as path can no longer be None.
         if filepath is not None:
             if path is None:
@@ -252,6 +250,9 @@ class PatchMasterFile:
     def __len__(self):
         return len(self._pulsed_tree)
 
+    def __getitem__(self, subscript):
+        return self._pulsed_tree.__getitem__(subscript)
+
     def amplifier_tree(self):
         """
         Returns this file's amplifier tree (an :class:`AmplifierFile` object),
@@ -289,6 +290,12 @@ class PatchMasterFile:
         Returns this file's stimulus tree (a :class:`StimulusFile` object).
         """
         return self._stimulus_tree
+
+    def time(self):
+        """
+        Returns the time this file was XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+        """
+        return self._time
 
     def version(self):
         """ Returns this file's version number (as a string). """
@@ -511,17 +518,17 @@ class PulsedFile(TreeNode):
         handle.seek(start + 520)
         self._time = reader.time()
 
-    def time(self):
-        """ Returns the time this file was created as a ``datetime``. """
-        return self._time
-
-    def version(self):
-        """
-        Returns a (hard-to-parse) string representation of this file's
-        PatchMaster format version.
-        """
-        return self._version
-
+#    def time(self):
+#        """ Returns the time this file was created as a ``datetime``. """
+#        return self._time
+#
+#    def version(self):
+#        """
+#        Returns a (hard-to-parse) string representation of this file's
+#        PatchMaster format version.
+#        """
+#        return self._version
+#
 
 #
 # From PulsedFile_v9.txt
@@ -2018,7 +2025,7 @@ class AmplifierState:
 
         For more information, see :class:`StimulusFilterSetting`.
         """
-        return self._stimulus_filter
+        return str(self._stimulus_filter)
 
     def v_off(self):
         """ Returns the used voltage offset (in mV), also called V0. """
@@ -3070,6 +3077,7 @@ class SegmentIncrement(enum.Enum):
     LogIncreaseInterleaved = 7
     LogDecreaseInterleaved = 8
     LogAlternate = 9
+    LogToggle = 10
     # Note: The manual mentions a "toggle" mode, for V only
 
     def __str__(self):
@@ -3091,8 +3099,9 @@ class SegmentIncrement(enum.Enum):
             return 'Log interleave+'
         elif self is SegmentIncrement.LogDecreaseInterleaved:
             return 'Log interleave-'
-        else:
+        elif self is SegmentIncrement.LogAlternate:
             return 'Log alternate'
+        return 'Log toggle'
 
     def format(self, base, delta, factor):
         """
@@ -3154,6 +3163,9 @@ class SegmentIncrement(enum.Enum):
             indices[::2] = range(0, nh, 1)
             indices[1::2] = range(n_sweeps - 1, nh - 1, -1)
             return indices
+        elif self is S.LogToggle:
+            raise NotImplementedError('Segment with "toggle" increase.')
+        assert False, 'unreachable'  # pragma: no cover
 
     def sweep_values(self, n_sweeps, base, delta, factor):
         """
