@@ -188,23 +188,35 @@ V2_PROTOCOL = '''
 '''.strip()
 
 
-class AbfTest(unittest.TestCase):
-    """
-    Tests the ABF format support.
-    """
+class Abf1Test(unittest.TestCase):
+    """ Tests reading a v1 file. """
+    abf = None
+    path = DIR_DATA / 'axon'  / 'abf-v1.abf'
 
-    def test_read_v1(self):
-        # Test reading a version 1 file.
+    @classmethod
+    def setUpClass(cls):
+        cls.abf = axon.AbfFile(cls.path)
 
-        # Load file
-        path = DIR_DATA / 'axon'  / 'abf-v1.abf'
-        abf = axon.AbfFile(path)
-        self.assertEqual(abf.path(), str(path))
+    @classmethod
+    def tearDownClass(cls):
+       if cls.abf is not None:
+            # In current implementation, the file is read in one go, all within
+            # a context handler, so there is no .close().
+            # But see https://github.com/myokit/myokit/issues/1145
+            # cls.abf.close()
+            cls.abf = None
+
+    def test_meta_data_access(self):
+        # Test meta data reading
+
+        # Check loaded file
+        abf = self.abf
+        self.assertEqual(abf.path(), str(self.path))
         self.assertIsInstance(abf, myokit.formats.SweepSource)
 
         # Deprecated filename() method
         with WarningCollector() as w:
-            self.assertEqual(abf.filename(), path.name)
+            self.assertEqual(abf.filename(), self.path.name)
         self.assertIn('deprecated', w.text())
 
         # Check getting info
@@ -220,7 +232,10 @@ class AbfTest(unittest.TestCase):
         # Get version
         self.assertEqual(abf.version(), '1.65')
 
+    def test_data_access(self):
+
         # Sweep count
+        abf = self.abf
         self.assertEqual(len(abf), 9)
         self.assertEqual(abf.sweep_count(), 9)
         self.assertEqual(len([s for s in abf]), 9)
@@ -302,8 +317,10 @@ class AbfTest(unittest.TestCase):
         self.assertTrue(np.all(tj == np.concatenate(da_times)))
         self.assertTrue(np.all(vj == np.concatenate(da_values)))
 
+    def test_log_conversion(self):
+
         # Conversion to data log without joining
-        x = abf.log()
+        x = self.abf.log()
         k = list(x.keys())
         self.assertEqual(len(x), 1 + 2 * 9)
         self.assertIn('time', x)
@@ -328,7 +345,7 @@ class AbfTest(unittest.TestCase):
         self.assertEqual(len(x['time']), len(x['5.0.channel']))
         self.assertEqual(len(x['7.0.da']), len(x['5.0.channel']))
 
-        x = abf.log(include_da=False)
+        x = self.abf.log(include_da=False)
         k = list(x.keys())
         self.assertEqual(len(x), 1 + 1 * 9)
         self.assertIn('time', x)
@@ -343,7 +360,7 @@ class AbfTest(unittest.TestCase):
         self.assertIn('8.0.channel', k)
         self.assertEqual(len(x['time']), len(x['5.0.channel']))
 
-        x = abf.log(use_names=True)
+        x = self.abf.log(use_names=True)
         k = list(x.keys())
         self.assertEqual(len(x), 1 + 2 * 9)
         self.assertIn('time', k)
@@ -367,7 +384,7 @@ class AbfTest(unittest.TestCase):
         self.assertIn('8.OUT 0', k)
 
         # Conversion to data log with joining
-        y = abf.log(join_sweeps=True)
+        y = self.abf.log(join_sweeps=True)
         self.assertEqual(len(y), 3)
         self.assertIn('time', y.keys())
         self.assertIn('0.channel', y.keys())
@@ -376,7 +393,7 @@ class AbfTest(unittest.TestCase):
         self.assertEqual(len(y['time']), len(y['0.channel']))
         self.assertEqual(len(y['time']), len(y['0.da']))
 
-        y = abf.log(join_sweeps=True, use_names=True)
+        y = self.abf.log(join_sweeps=True, use_names=True)
         self.assertEqual(len(y), 3)
         self.assertIn('time', y.keys())
         self.assertIn('IN 0', y.keys())
@@ -385,27 +402,101 @@ class AbfTest(unittest.TestCase):
         self.assertEqual(len(y['time']), len(y['IN 0']))
         self.assertEqual(len(y['time']), len(y['OUT 0']))
 
-        y = abf.log(join_sweeps=True, use_names=True, include_da=False)
+        y = self.abf.log(join_sweeps=True, use_names=True, include_da=False)
         self.assertEqual(len(y), 2)
         self.assertIn('time', y.keys())
         self.assertIn('IN 0', y.keys())
         self.assertEqual(len(y['time']), 9 * len(x['time']))
         self.assertEqual(len(y['time']), len(y['IN 0']))
 
+    def test_protocol_conversion(self):
+
         # Test conversion to Myokit protocol
-        p = abf.da_protocol(0)
+        p = self.abf.da_protocol(0)
         self.assertEqual(len(p), 18)
         self.assertEqual(p.code(), V1_PROTOCOL)
 
-        p = abf.da_protocol(0, vu=myokit.units.V, tu='s')
+        p = self.abf.da_protocol(0, vu=myokit.units.V, tu='s')
         self.assertEqual(len(p), 18)
         self.assertEqual(p.code(), V1_PROTOCOL_VS)
 
-    def test_read_protocol_file_v1(self):
+    def test_against_atf(self):
+        # Compare against ATF file
+
+        ref = axon.AtfFile(DIR_DATA / 'axon' / 'abf-v1.atf')
+        ta = np.array(ref['Time (s)'])
+        tb = self.abf[0][0].times()
+
+        # Not sure why, but ATF misses last point
+        self.assertEqual(len(ta) + 1, len(tb))
+        self.assertLess(np.max(np.abs(ta - tb[:-1])), 1e-16)
+
+        self.assertEqual(len(self.abf), 9)
+        for i, sweep in enumerate(self.abf):
+            channel = sweep[0]
+            self.assertEqual(channel.name(), 'IN 0')
+            a = np.array(ref[f'Trace #{1 + i} (pA)'])
+            b = channel.values()
+            self.assertEqual(len(a) + 1, len(b))
+
+            # Max difference is quite big, but not in comparison to data (which
+            # is in pA, ranging over around 8000pA)
+            c = a - b[:-1]
+            self.assertLess(np.max(np.abs(c)), 5.1e-3)
+
+            # Not shifted by a single point
+            d = a[1:] - b[:-2]
+            self.assertGreater(np.max(np.abs(d)), np.max(np.abs(c)))
+            d = a[:-1] - b[1:-1]
+            self.assertGreater(np.max(np.abs(d)), np.max(np.abs(c)))
+
+            # Uncorrelated residuals
+            r2 = np.corrcoef(c[1:], c[:-1])[0, 1]**2
+            self.assertLess(r2, 0.02)
+
+    def test_against_floats(self):
+        # Test if float reading works, and both give the same result
+
+        flt = axon.AbfFile(DIR_DATA / 'axon' / 'abf-v1-float.abf')
+
+        self.assertEqual(len(self.abf), len(flt))
+        for sweep_a, sweep_b in zip(self.abf, flt):
+            self.assertEqual(len(sweep_a), len(sweep_b))
+            for channel_a, channel_b in zip(sweep_a, sweep_b):
+
+                # Times are freshly generated, and so should be exactly equal
+                ta, tb = channel_a.times(), channel_b.times()
+                self.assertEqual(np.max(np.abs(tb - ta)), 0)
+
+                # Data can have a small error due to the storage format
+                va, vb = channel_a.values(), channel_b.values()
+                self.assertLess(np.max(np.abs(vb - va)), 1e-18)
+
+
+class Abf1ProtocolTest(unittest.TestCase):
+    """ Tests reading a v1 protocol file, without data. """
+    abf = None
+    path = DIR_DATA / 'axon'  / 'abf-protocol.pro'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.abf = axon.AbfFile(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+       if cls.abf is not None:
+            # In current implementation, the file is read in one go, all within
+            # a context handler, so there is no .close().
+            # But see https://github.com/myokit/myokit/issues/1145
+            # cls.abf.close()
+            cls.abf = None
+
+    def test_protocol_file_v1(self):
         # Test reading a v1 protocol file.
 
-        # Load file
-        abf = axon.AbfFile(DIR_DATA / 'axon' / 'abf-protocol.pro')
+        # Load file, auto-detect it's a protocol
+        abf = self.abf
+        self.assertEqual(abf.path(), str(self.path))
 
         # Check version info
         self.assertIn('version 1.65', abf.meta_str())
@@ -436,13 +527,31 @@ class AbfTest(unittest.TestCase):
         p = abf.da_protocol()
         self.assertEqual(len(p), 60)
 
-    def test_read_v2(self):
-        # Test reading a version 2 file.
 
-        # Load file
-        path = DIR_DATA / 'axon' / 'abf-v2.abf'
-        abf = axon.AbfFile(path)
-        self.assertEqual(abf.path(), str(path))
+class Abf2Test(unittest.TestCase):
+    """ Tests reading a v2 file. """
+    abf = None
+    path = DIR_DATA / 'axon'  / 'abf-v2.abf'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.abf = axon.AbfFile(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+       if cls.abf is not None:
+            # In current implementation, the file is read in one go, all within
+            # a context handler, so there is no .close().
+            # But see https://github.com/myokit/myokit/issues/1145
+            # cls.abf.close()
+            cls.abf = None
+
+    def test_meta_data_access(self):
+        # Test read meta data
+
+        # Check loaded file
+        abf = self.abf
+        self.assertEqual(abf.path(), str(self.path))
 
         # Check getting info
         self.assertIn('version 2.0', abf.meta_str())
@@ -457,7 +566,11 @@ class AbfTest(unittest.TestCase):
         # Get version
         self.assertEqual(abf.version(), '2.0.0.0')
 
+    def test_data_access(self):
+        # Test read data
+
         # Sweep count
+        abf = self.abf
         self.assertEqual(len(abf), 37)
         self.assertEqual(abf.sweep_count(), 37)
 
@@ -532,8 +645,10 @@ class AbfTest(unittest.TestCase):
         self.assertTrue(np.all(tj == np.concatenate(da_times)))
         self.assertTrue(np.all(vj == np.concatenate(da_values)))
 
+    def test_log_conversion(self):
+
         # Conversion to data log without joining
-        x = abf.log()
+        x = self.abf.log()
         k = list(x.keys())
         self.assertEqual(len(x), 1 + 2 * 37)
         self.assertIn('time', x)
@@ -549,7 +664,7 @@ class AbfTest(unittest.TestCase):
         self.assertEqual(len(x['time']), len(x['5.0.channel']))
         self.assertEqual(len(x['7.0.da']), len(x['5.0.channel']))
 
-        x = abf.log(include_da=False)
+        x = self.abf.log(include_da=False)
         k = list(x.keys())
         self.assertEqual(len(x), 1 + 1 * 37)
         self.assertIn('time', x)
@@ -563,7 +678,7 @@ class AbfTest(unittest.TestCase):
         self.assertNotIn('36.0.da', k)
         self.assertEqual(len(x['time']), len(x['6.0.channel']))
 
-        x = abf.log(use_names=True)
+        x = self.abf.log(use_names=True)
         k = list(x.keys())
         self.assertEqual(len(x), 1 + 2 * 37)
         self.assertIn('time', x)
@@ -579,7 +694,7 @@ class AbfTest(unittest.TestCase):
         self.assertEqual(len(x['7.Cmd 0']), len(x['5.IN 0']))
 
         # Conversion to data log with joining
-        y = abf.log(join_sweeps=True)
+        y = self.abf.log(join_sweeps=True)
         self.assertEqual(len(y), 3)
         self.assertIn('time', y.keys())
         self.assertIn('0.channel', y.keys())
@@ -588,7 +703,7 @@ class AbfTest(unittest.TestCase):
         self.assertEqual(len(y['time']), len(y['0.channel']))
         self.assertEqual(len(y['time']), len(y['0.da']))
 
-        y = abf.log(join_sweeps=True, use_names=True)
+        y = self.abf.log(join_sweeps=True, use_names=True)
         self.assertEqual(len(y), 3)
         self.assertIn('time', y.keys())
         self.assertIn('IN 0', y.keys())
@@ -597,7 +712,7 @@ class AbfTest(unittest.TestCase):
         self.assertEqual(len(y['time']), len(y['IN 0']))
         self.assertEqual(len(y['time']), len(y['Cmd 0']))
 
-        y = abf.log(join_sweeps=True, use_names=True, include_da=False)
+        y = self.abf.log(join_sweeps=True, use_names=True, include_da=False)
         self.assertEqual(len(y), 2)
         self.assertIn('time', y.keys())
         self.assertIn('IN 0', y.keys())
@@ -605,12 +720,12 @@ class AbfTest(unittest.TestCase):
         self.assertEqual(len(y['time']), len(y['IN 0']))
 
         # Test conversion to Myokit protocol
-        p = abf.da_protocol(0)
+        p = self.abf.da_protocol(0)
         self.assertEqual(len(p), 37 * 2)
         self.assertEqual(p.code(), V2_PROTOCOL)
 
         # Test conversion with initial holding as in the real experiment
-        p = abf.da_protocol(0, include_initial_holding=True)
+        p = self.abf.da_protocol(0, include_initial_holding=True)
         e = p.events()
         self.assertEqual(e[0].level(), -120)    # Pre step
         self.assertEqual(e[0].start(), 0)
@@ -631,26 +746,58 @@ class AbfTest(unittest.TestCase):
         # Select matplotlib backend that doesn't require a screen
         import matplotlib
         matplotlib.use('template')
-        abf = axon.AbfFile(DIR_DATA / 'axon' / 'abf-v1.abf')
-        f = abf.matplotlib_figure()
+        f = self.abf.matplotlib_figure()
         self.assertIsInstance(f, matplotlib.figure.Figure)
+        import matplotlib.pyplot as plt
+        plt.close(f)
 
     def test_read_deprecated(self):
         # Deprecated constructor
 
-        path = DIR_DATA / 'axon' / 'abf-v2.abf'
         with WarningCollector() as w:
-            abf = axon.AbfFile(filepath=path)
-            self.assertEqual(abf.path(), str(path))
+            # Note: no .close() in current implementation
+            abf = axon.AbfFile(filepath=self.path)
+            self.assertEqual(abf.path(), str(self.path))
         self.assertIn('deprecated', w.text())
         self.assertRaisesRegex(
-            ValueError, 'deprecated', axon.AbfFile, path, filepath=path)
+            ValueError, 'deprecated',
+            axon.AbfFile, self.path, filepath=self.path)
+
+    def test_against_atf(self):
+        # Compare against ATF file
+
+        ref = axon.AtfFile(DIR_DATA / 'axon' / 'abf-v2.atf')
+        ta = np.array(ref['Time (s)'])
+        tb = self.abf[0][0].times()
+
+        # Not sure why, but ATF misses last point
+        self.assertEqual(len(ta) + 1, len(tb))
+        self.assertLess(np.max(np.abs(ta - tb[:-1])), 1e-16)
+
+        self.assertEqual(len(self.abf), 37)
+        for i, sweep in enumerate(self.abf):
+            channel = sweep[0]
+            self.assertEqual(channel.name(), 'IN 0')
+            a = np.array(ref[f'Trace #{1 + i} (pA)'])
+            b = channel.values()
+            self.assertEqual(len(a) + 1, len(b))
+
+            c = a - b[:-1]
+            self.assertLess(np.max(np.abs(c)), 5.1e-3)
+
+            # Not shifted by a single point
+            d = a[1:] - b[:-2]
+            self.assertGreater(np.max(np.abs(d)), np.max(np.abs(c)))
+            d = a[:-1] - b[1:-1]
+            self.assertGreater(np.max(np.abs(d)), np.max(np.abs(c)))
+
+            # Uncorrelated residuals
+            r2 = np.corrcoef(c[1:], c[:-1])[0, 1]**2
+            self.assertLess(r2, 0.35)
 
 
 class AtfTest(unittest.TestCase):
-    """
-    Tests the ATF format support.
-    """
+    """ Tests ATF reading. """
 
     def test_write_read(self):
         # Test writing and reading an ATF file.
