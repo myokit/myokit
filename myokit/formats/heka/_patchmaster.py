@@ -737,8 +737,14 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
             # Derive sweep starts from stimulus info
             self._sweep_starts_s = np.zeros(self._sweep_durations.shape)
+
+
+            #####################################################################################
+            #TODO: FIX THIS
             self._sweep_starts_s[1:] = (
                 np.cumsum(self._sweep_durations[:-1]) + self._sweep_interval)
+
+
 
             # Get sweep starts based on time
             t0 = self[0].time()
@@ -876,6 +882,12 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
     def equal_length_sweeps(self):
         # Docstring in SweepSource
+
+
+        #####################################################################################
+        # TODO: CHECK IF THIS MAKES SENSE
+
+
 
         # Get length of any trace
         n = 0
@@ -2390,8 +2402,13 @@ class Stimulus(TreeNode):
 
     def sweep_interval(self):
         """
-        Returns this stimulus's sweep interval (the intentional delay between
-        one sweep end and the next sweep start, in seconds).
+        Returns this stimulus's sweep interval, defined as the interval between
+        one sweep _starting_ and the next sweep _starting_.
+
+        Note that the interface also allows you to specify a "sweep delay",
+        defined as the interval between one sweep _ending_ and the next sweep
+        starting. This is not present in the file, so is presumably translated
+        to a sweep interval.
         """
         return self._sweep_interval
 
@@ -2561,7 +2578,8 @@ class StimulusChannel(TreeNode):
         """
         return self._amplifier_mode
 
-    def protocol(self, sweep_count, sweep_interval, dt, tu='ms', vu='mV', cu='pA', n_digits=9):
+    '''
+    def protocol(self, sweep_count, tu='ms', vu='mV', cu='pA', n_digits=9):
         """
         Generates a :class:`myokit.Protocol` corresponding to this channel, or
         raises a ``NotImplementedError`` if unsupported features are required.
@@ -2571,6 +2589,7 @@ class StimulusChannel(TreeNode):
         self._supported()
 
 
+        #####################################################################################
         #TODO: Sweep interval and not-stored segments
 
 
@@ -2627,7 +2646,9 @@ class StimulusChannel(TreeNode):
         ``sweep_count``
             The number of sweeps in the reconstruction.
         ``sweep_interval``
-            The delay between one sweep's end and the next sweep's start.
+
+
+
         ``dt``
             The sampling interval.
         ``join_sweeps``
@@ -2672,6 +2693,7 @@ class StimulusChannel(TreeNode):
                     tt.append(nt + np.arange(n))
 
                     # Add values
+                    #####################################################################################
                     #TODO Other types than constant
                     dd.append(np.ones(n) * v)
 
@@ -2689,6 +2711,7 @@ class StimulusChannel(TreeNode):
         if join_sweeps:
             return np.concatenate(time), np.concatenate(data)
         return time, data
+    '''
 
     def _supported(self):
         """
