@@ -5,9 +5,16 @@ This page lists the main changes made to Myokit in each release.
 ## Unreleased
 - Added
 - Changed
+  - [#1274](https://github.com/myokit/myokit/pull/1274) The `formats.heka` methods `Series.da()`, `Stimulus.reconstruction()`, and `StimulusChannel.reconstruction` no longer return points during "Not stored" segments.
+  - [#1274](https://github.com/myokit/myokit/pull/1274)
+  - [#1274](https://github.com/myokit/myokit/pull/1274)
+  - [#1274](https://github.com/myokit/myokit/pull/1274)
+  - [#1274](https://github.com/myokit/myokit/pull/1274)
+
 - Deprecated
 - Removed
 - Fixed
+  - [#1274](https://github.com/myokit/myokit/pull/1274) The `SweepSource` interface has been clarified to say that points in a stimulus that were applied but not recorded (i.e. holding time between sweeps, or PatchMaster "Not stored" segments), will not be included in the output of `da()`.
   - [#1272](https://github.com/myokit/myokit/pull/1272) The DiffSL exporter no longer writes an empty `in_i { }` tensor when no inputs are given.
 
 ## [1.41.0] - 2026-11-19

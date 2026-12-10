@@ -122,10 +122,8 @@ class PatchMasterFile:
 
     """
     def __init__(self, path=None, *, filepath=None):
-        warnings.warn(
-            'PatchMaster file reading is new: There are no unit tests yet.')
 
-        # Deprecated since 2026-10-30
+        # Arg "filepath" is deprecated since 2026-10-30
         # When removing, remove =None too, as path can no longer be None.
         if filepath is not None:
             if path is None:
@@ -148,13 +146,13 @@ class PatchMasterFile:
 
         # Check that this is a "bundle" file.
         sig = f.read(8).decode(_ENC)
-        if sig[:4] == 'DATA ':
-            raise NotImplementedError(
-                'Older version not supported.')
-        elif sig[:4] == 'DAT1':
-            raise NotImplementedError(
-                'Only bundle files are supported.')
-        elif sig[:4] != 'DAT2':
+        if sig[:4] != 'DAT2':  # pragma: no cover
+            if sig[:4] == 'DATA ':
+                raise NotImplementedError(
+                    'Older version not supported.')
+            elif sig[:4] == 'DAT1':
+                raise NotImplementedError(
+                    'Only bundle files are supported.')
             raise NotImplementedError(
                 'Older version or not recognized as HEKA PatchMaster'
                 ' format.')
@@ -252,6 +250,9 @@ class PatchMasterFile:
     def __len__(self):
         return len(self._pulsed_tree)
 
+    def __getitem__(self, subscript):
+        return self._pulsed_tree.__getitem__(subscript)
+
     def amplifier_tree(self):
         """
         Returns this file's amplifier tree (an :class:`AmplifierFile` object),
@@ -289,6 +290,12 @@ class PatchMasterFile:
         Returns this file's stimulus tree (a :class:`StimulusFile` object).
         """
         return self._stimulus_tree
+
+    def time(self):
+        """
+        Returns the time this file was XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+        """
+        return self._time
 
     def version(self):
         """ Returns this file's version number (as a string). """
@@ -408,8 +415,8 @@ class TreeNode:
         # Number of levels in this tree
         n = reader.read1('i')
         sizes = reader.read(n * 'i')
-        if n != len(levels):
-            raise ValueError(
+        if n != len(levels):  # pragma: no-cover
+            raise RuntimeError(
                 'Unexpected number of levels found in tree: expected'
                 f' {len(levels)}, found {n}.')
 
@@ -511,17 +518,17 @@ class PulsedFile(TreeNode):
         handle.seek(start + 520)
         self._time = reader.time()
 
-    def time(self):
-        """ Returns the time this file was created as a ``datetime``. """
-        return self._time
-
-    def version(self):
-        """
-        Returns a (hard-to-parse) string representation of this file's
-        PatchMaster format version.
-        """
-        return self._version
-
+#    def time(self):
+#        """ Returns the time this file was created as a ``datetime``. """
+#        return self._time
+#
+#    def version(self):
+#        """
+#        Returns a (hard-to-parse) string representation of this file's
+#        PatchMaster format version.
+#        """
+#        return self._version
+#
 
 #
 # From PulsedFile_v9.txt
@@ -580,12 +587,16 @@ class Group(TreeNode):
         for n=0, the second for n=1, etc.).
         """
         i = 0
-        for series in (self.complete_series() if complete_only else self):
+        for series in self:
             if series.label() == label:
                 if i == n:
+                    if complete_only and not series.is_complete():
+                        raise KeyError(
+                            'Unable to find the requested series: A series was'
+                            ' found but is not complete.')
                     return series
                 i += 1
-        raise ValueError('Unable to find the requested series.')
+        raise KeyError('Unable to find the requested series.')
 
 
 #
@@ -690,7 +701,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
         if offset == 472:
             handle.seek(i + 472)    # SeAmplifierState = 472; (* Size = 400 *)
             self._amplifier_state = AmplifierState(handle, reader)
-        elif offset != 0:
+        elif offset != 0:  # pragma: no cover
             warnings.warn(
                 'Unexpected amplifier state offset: expecting 472 (information'
                 ' stored with Series) or 0 (information stored in .amp file).')
@@ -726,8 +737,14 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
             # Derive sweep starts from stimulus info
             self._sweep_starts_s = np.zeros(self._sweep_durations.shape)
+
+
+            #####################################################################################
+            #TODO: FIX THIS
             self._sweep_starts_s[1:] = (
                 np.cumsum(self._sweep_durations[:-1]) + self._sweep_interval)
+
+
 
             # Get sweep starts based on time
             t0 = self[0].time()
@@ -865,6 +882,12 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
     def equal_length_sweeps(self):
         # Docstring in SweepSource
+
+
+        #####################################################################################
+        # TODO: CHECK IF THIS MAKES SENSE
+
+
 
         # Get length of any trace
         n = 0
@@ -1495,6 +1518,11 @@ class Trace(TreeNode):
 
     def times(self):
         """ Recreates and returns a time vector for this trace. """
+
+
+        # TODO: Get these from the stimulus instead?
+
+
         return self._t0 + np.arange(self._n) * self._dt
 
     def time_unit(self):
@@ -1838,7 +1866,22 @@ class AmplifierState:
     def c_slow_auto_settings(self):
         """
         Returns a tuple with the settings used when automatically estimating
-        C-slow: (Pulse amplitude in mV, number of cycles, Timeout in s).
+        C-slow: Pulse amplitude in mV, number of cycles, Timeout in s.
+
+        The method used is described in [1]. The pulse applied will be
+        _centered on the holding potential set when ``AutoCSlow`` is called_,
+        and go up and down by the stated amplitude. For example, if the holding
+        potential is -60mV and the pulse amplitude is 5mV, it will jump to
+        -55mV and -65mV.
+
+        Note that the holding potential at the time of calling ``AutoCSlow`` is
+        not stored in the ``.dat`` file: the value returned by
+        `:meth:`v_hold()` is set when a series is recorded, and this may have
+        changed since the ``AutoCSlow`` call.
+
+        [1] Sigworth, Affolter, Neher (1995) Design of the EPC-9, a
+            computer-controlled patch-clamp amplifier. 2. Software.
+            Journal of Neuroscience Methods 56, 203-215.
 
         See :meth:`c_slow`.
         """
@@ -2005,7 +2048,7 @@ class AmplifierState:
 
         For more information, see :class:`StimulusFilterSetting`.
         """
-        return self._stimulus_filter
+        return str(self._stimulus_filter)
 
     def v_off(self):
         """ Returns the used voltage offset (in mV), also called V0. """
@@ -2015,8 +2058,8 @@ class AmplifierState:
         """
         Returns the voltage-clamp holding potential (in mV).
 
-        This is the potential last set in the amplifier window, before any
-        experiments were run.
+        This is the potential last set in the amplifier window, before the
+        experiment was run.
         """
         return self._vhold * 1e3
 
@@ -2232,6 +2275,7 @@ class Stimulus(TreeNode):
         self._dt = None
 
         # Supported channel: there should be either 0 or 1 supported DAC
+        # TODO: Are there multiple for multiple amp set-ups?
         self._supported_channel = None
 
     def _read_properties(self, handle, reader):
@@ -2308,6 +2352,10 @@ class Stimulus(TreeNode):
 
         The channel to use is chosen automatically. If no supported channel can
         be found, a :class:`NoSupportedDAChannelError` is raised.
+
+        Points are only returned at times when recordings were made: times and
+        stimulus values applied between sweeps or during "Not stored" segments
+        are not included.
         """
         if self._supported_channel is None:
             raise NoSupportedDAChannelError()
@@ -2329,6 +2377,7 @@ class Stimulus(TreeNode):
         """ Returns this stimulus's sweep count. """
         return self._sweep_count
 
+    '''
     def sweep_durations(self):
         """
         Returns the (intended) durations of this stimulus's sweeps, as a list
@@ -2337,19 +2386,33 @@ class Stimulus(TreeNode):
         Note that this returns the actual duration of a sweep, regardless of
         storage.
         """
-        d = np.array(
-            [channel.sweep_durations(self._sweep_count) for channel in self])
+        d = np.array([
+            channel.sweep_durations(self._sweep_count, self._dt)
+            for channel in self])
         # Not sure if all durations should be the same for all channels
         # So returning maximum per sweep
         return np.max(d, axis=0)
 
+
+
+        if self._supported_channel is None:
+            raise NoSupportedDAChannelError()
+        return self._supported_channel.sweep_durations(self._sweep_count)
+    '''
+
     def sweep_interval(self):
         """
-        Returns this stimulus's sweep interval (the intentional delay between
-        one sweep end and the next sweep start, in seconds).
+        Returns this stimulus's sweep interval, defined as the interval between
+        one sweep _starting_ and the next sweep _starting_.
+
+        Note that the interface also allows you to specify a "sweep delay",
+        defined as the interval between one sweep _ending_ and the next sweep
+        starting. This is not present in the file, so is presumably translated
+        to a sweep interval.
         """
         return self._sweep_interval
 
+    '''
     def sweep_samples(self):
         """
         Returns the (intended) number of samples stored during each of this
@@ -2361,6 +2424,16 @@ class Stimulus(TreeNode):
             raise NoSupportedDAChannelError()
         return self._supported_channel.sweep_samples(
             self._sweep_count, self._dt)
+    '''
+
+
+class NoSupportedDAChannelError(myokit.MyokitError):
+    """
+    Raised if no channel can be found in a stimulus to convert to a D/A
+    signal or protocol.
+    """
+    def __init__(self):
+        super().__init__('No supported DAC Channel found')
 
 
 #
@@ -2505,6 +2578,7 @@ class StimulusChannel(TreeNode):
         """
         return self._amplifier_mode
 
+    '''
     def protocol(self, sweep_count, tu='ms', vu='mV', cu='pA', n_digits=9):
         """
         Generates a :class:`myokit.Protocol` corresponding to this channel, or
@@ -2514,10 +2588,20 @@ class StimulusChannel(TreeNode):
         """
         self._supported()
 
+
+        #####################################################################################
+        #TODO: Sweep interval and not-stored segments
+
+
         # Get durations and values
         durations = []
         values = []
         for seg in self:    # Guaranteed to be constant by _supported() call
+
+
+            # TODO: Warn about First/Last stored (ignored here?)
+
+
             # These can throw further NotImplementedErrors:
             durations.append(seg.durations(sweep_count))
             values.append(seg.values(
@@ -2553,15 +2637,18 @@ class StimulusChannel(TreeNode):
         Returns a reconstructed D/A signal corresponding to this stimulus
         channel, with the given number of sweeps.
 
-        Note: The full signal is reconstructed, regardless of whether segments
-        were set to be recorded or not.
+        Points are only returned for times when recordings were made: times and
+        stimulus values applied between sweeps or during "Not stored" segments
+        are not included.
 
         Arguments:
 
         ``sweep_count``
             The number of sweeps in the reconstruction.
         ``sweep_interval``
-            The delay between one sweep's end and the next sweep's start.
+
+
+
         ``dt``
             The sampling interval.
         ``join_sweeps``
@@ -2571,43 +2658,60 @@ class StimulusChannel(TreeNode):
         """
         self._supported()
 
-        # Get durations and values
-        durations = []
-        values = []
-        for seg in self:    # Guaranteed to be constant by _supported() call
-            # These can throw further NotImplementedErrors:
-            durations.append(seg.durations(sweep_count))
+        # Gather durations (as sample counts) and values, per sweep
+        durations, values = [], []
+        for seg in self:
+            # TODO: These are currently guaranteed to be Constant, due to the
+            # call to self._supported()
+            assert seg.segment_class() is SegmentClass.Constant, \
+                f'Segment class {seg.segment_class()}'
+
+            # Get duration, in number of samples
+            durations.append(seg._sample_durations(sweep_count, dt))
             values.append(seg.values(
                 sweep_count, self._holding, self._use_relative))
 
-        # Generate
-        t = 0
-        nseg = len(self)
+        # Steps in the sweep interval
+        nt_sweep_interval = int(round(sweep_interval / dt))
+
+        # Time steps taken so far
+        nt = 0
+
+        # Loop over segments and create arrays of times and values
+        print()
         time, data = [], []
-        for sweep in range(sweep_count):
-            # Sweep duration and sample count
-            sw_duration = np.sum([durations[s][sweep] for s in range(nseg)])
-            n_samples = int(round(sw_duration / dt))
+        for durations, values in zip(durations, values):
+            print(durations, values)
 
-            # Time
-            time.append(t + np.arange(n_samples) * dt)
-            t += sw_duration + sweep_interval
+            tt, dd = [], []
+            for seg, n, v in zip(self, durations, values):
+                print(seg, n, v)
+                # Only add for stored steps (including first/last if on that
+                # sweep)
+                if n > 0 and seg.storage() is not SegmentStorage.NotStored:
+                    # Add indices for time
+                    tt.append(nt + np.arange(n))
 
-            # Values
-            vs = np.zeros(n_samples)
-            i = 0
-            for segment in range(nseg):
-                d = durations[segment][sweep]
-                v = values[segment][sweep]
-                n = int(round(d / dt))
-                vs[i: i + n] = v
-                i += n
-            data.append(vs)
+                    # Add values
+                    #####################################################################################
+                    #TODO Other types than constant
+                    dd.append(np.ones(n) * v)
+
+                # Increment time index
+                nt += n
+
+            # Add sweep interval
+            nt += nt_sweep_interval
+
+            # Concatenate and store for this sweep
+            time.append(np.array(tt) * dt)
+            data.append(np.array(dd))
 
         # Return
         if join_sweeps:
             return np.concatenate(time), np.concatenate(data)
         return time, data
+    '''
 
     def _supported(self):
         """
@@ -2658,12 +2762,14 @@ class StimulusChannel(TreeNode):
             return str(e)
         return 'Supported'
 
-    def sweep_durations(self, sweep_count):
+    def sweep_durations(self, sweep_count, dt):
         """
         Returns the (intended) durations of this channel's sweeps, as a list
         of times in seconds.
+
+        All segments are included in the duration, regardless of storage.
         """
-        d = np.array([seg.durations(sweep_count) for seg in self])
+        d = np.array([seg.durations(sweep_count, dt) for seg in self])
         return d.sum(axis=0)
 
     def sweep_samples(self, sweep_count, dt):
@@ -2671,8 +2777,8 @@ class StimulusChannel(TreeNode):
         Returns the (intended) number of samples in each of this channel's
         sweeps.
 
-        Note that, unlike :meth:`sweep_durations`, this method takes storage
-        into account.
+        Unlike :meth:`sweep_durations`, this method only returns samples for
+        segments that are stored.
         """
         return np.sum(
             np.array([s.samples(sweep_count, dt) for s in self]),
@@ -2690,6 +2796,160 @@ class StimulusChannel(TreeNode):
     def unit(self):
         """ Returns the units that this channel's output is in. """
         return self._unit
+
+
+
+
+
+
+
+
+
+
+class THINGY
+    def durations(self, sweep_count, dt):
+        """
+        Returns the (intended) durations of this segment, for the given number
+        of sweeps.
+
+        For example, if this segment is used in a stimulus with 3 sweeps, and
+        its duration increases with 1s per sweep from a base duration of 2s,
+        the returned values would be ``[2, 3, 4]``.
+
+        The durations are affected by the "storage" settings:
+
+        - "Stored" and "Not Stored" segments are both counted for duration.
+        - "First Sweep" and "Last Sweep" segments affect only the first or last
+          sweep's duration.
+
+        Durations are rounded to the nearest whole integer multiple of the
+        sampling interval.
+
+        If unsupported features are encountered, a ``NotImplementedError`` is
+        raised.
+
+        Arguments:
+
+        ``sweep_count``
+            The number of sweeps that will be run.
+        ``dt``
+            The sampling interval.
+
+        """
+        return self._sample_durations(sweep_count, dt) * dt
+
+    def _sample_durations(self, sweep_count, dt):
+        """
+        Returns the duration for this segment, for the given number of sweeps,
+        as multiples of the sampling interval.
+
+        For example, if the sampling interval is 1ms and the segment takes
+        8ms, this method returns 8.
+
+        This method returns the true durations, including "not-stored",
+        "first sweep" and "last sweep" segments.
+
+        Returns a list of integers.
+        """
+        if self._duration_from_parameter:
+            # Note: Could get these from the Series?
+            raise NotImplementedError('Segment duration set as parameter.')
+        if self._duration_from_holding:
+            raise NotImplementedError('Segment duration set as holding.')
+
+        # Calculate durations as floating point numbers
+        durations = self._duration_increment.sweep_values(
+            sweep_count,
+            self._duration,
+            self._duration_delta,
+            self._duration_factor,
+        )
+
+        # Adjust for storage
+        if self._storage is SegmentStorage.First:
+            durations[1:] = 0
+        elif self._storage is SegmentStorage.Last:
+            durations[:-1] = 0
+
+        # Convert to multiples of the sampling interval
+        # TODO: OR "EVEN MULTIPLES" ???
+        return np.rint(durations / dt).astype(int)
+
+    def samples(self, sweep_count, dt):
+        """
+        Returns the number of samples that should be stored during this
+        segment in each sweep.
+
+        Segments that are not stored will return 0 for all sweeps.
+
+        Arguments:
+
+        ``sweep_count``
+            The number of sweeps that will be run.
+        ``dt``
+            The sampling interval.
+
+        """
+        # Deal with NotStored, FirstSweep, LastSweep
+        if self._storage is not SegmentStorage.Stored:
+            return [0] * sweep_count
+
+        # Deal with stored segments
+        return self._sample_durations(sweep_count, dt)
+
+    def values(self, sweep_count, holding, relative):
+        """
+        Returns the target values of this segment, for the given number of
+        sweeps.
+
+        For example, if this is a ``Constant`` segment in a stimulus with 4
+        sweeps, and its value increases with 0.02 V per sweep from a base value
+        of -0.08 V, the returned values are ``[-0.08, -0.06, -0.04, -0.02]``.
+
+        Values are returned regardless of whether the segment is stored or not.
+
+        Note: These are the values for ``Constant`` segments. The
+        interpretation for other segment classes is unclear.
+
+        If unsupported features are encountered, a ``NotImplementedError`` is
+        raised.
+
+        Arguments:
+
+        ``sweep_count``
+            The number of sweeps
+        ``holding``
+            The holding potential; used if the segment is defined as "at
+            holding potential" or if ``relative==True``.
+        ``relative``
+            Set to ``True`` if this segment's value is set relative to the
+            holding potential.
+
+        """
+        if self._value_from_parameter:
+            # Note: Could get these from the Series?
+            raise NotImplementedError('Segment value set as parameter.')
+
+        # Always at holding potential (can ignore ``relative`` here).
+        if self._value_from_holding:
+            return [holding] * sweep_count
+
+        # Get values, add holding if necessary
+        values = self._value_increment.sweep_values(
+            sweep_count,
+            self._value,
+            self._value_delta,
+            self._value_factor,
+        )
+        if relative:
+            return holding + values
+        return values
+
+
+
+
+
+
 
 
 #
@@ -2815,24 +3075,40 @@ class Segment(TreeNode):
         self._duration_factor = reader.read1('d')
         self._duration_delta = reader.read1('d')
 
+        assert not self._duration_from_holding, 'Duration set from holding'
+
     def __str__(self):
         if self._value_from_holding:
-            v = 'Value from holding'
+            v = 'value from holding'
         elif self._value_from_parameter:
-            v = 'Value from parameter'
+            v = 'value from parameter'
         else:
             v = self._value_increment.format(
                 self._value, self._value_delta, self._value_factor)
-            v = f'Value {v}'
+            v = f'value {v}'
 
-        if self._duration_from_parameter:
-            t = 'Duration from parameter'
+        if self._duration_from_holding:  # pragma: no cover
+            raise NotImplementedError('Unexpected duration from holding')
+        elif self._duration_from_parameter:
+            t = 'duration from parameter'
         else:
             t = self._duration_increment.format(
                 self._duration, self._duration_delta, self._duration_factor)
-            t = f'Duration {t}'
+            t = f'duration {t}'
 
-        return f'{t}; {v}'
+        s = ''
+        if self.storage() is not SegmentStorage.Stored:
+            s = f', {str(self.storage()).lower()}'
+
+        return f'{self._class}, {t}, {v}{s}.'
+
+    def class(self):
+        """ Returns this segment's :class:`SegmentClass`. """
+        return self._class
+
+    def storage(self):
+        """ Returns this segment's :class:`SegmentStorage`. """
+        return self._storage
 
     def duration_base(self):
         """
@@ -2865,59 +3141,6 @@ class Segment(TreeNode):
         """ Returns the duration ``SegmentIncrement`` for this segment. """
         return self._duration_increment
 
-    def durations(self, sweep_count):
-        """
-        Returns the (intended) durations of this segment, for the given number
-        of sweeps.
-
-        For example, if this segment is used in a stimulus with 3 sweeps, and
-        its duration increases with 1s per sweep from a base duration of 2s,
-        the returned values would be ``[2, 3, 4]``.
-
-        Durations are returned regardless of whether data is stored or not
-        (although the "First sweep" and "Last sweep" storage modes can affect
-        the durations and so are considered by this method).
-
-        If unsupported features are encountered, a ``NotImplementedError`` is
-        raised.
-        """
-        if self._duration_from_parameter:
-            # Note: Could get these from the Series?
-            raise NotImplementedError('Segment duration set as parameter.')
-        if self._duration_from_holding:
-            raise NotImplementedError('Segment duration set as holding.')
-
-        durations = self._duration_increment.sweep_values(
-            sweep_count,
-            self._duration,
-            self._duration_delta,
-            self._duration_factor,
-        )
-        if self._storage is SegmentStorage.First:
-            durations[1:] = 0
-        elif self._storage is SegmentStorage.Last:
-            durations[:-1] = 0
-        return durations
-
-    def segment_class(self):
-        """ Returns this segment's :class:`SegmentClass`. """
-        return self._class
-
-    def samples(self, sweep_count, dt):
-        """
-        Returns the number of samples that should be stored during this
-        segment in each sweep.
-        """
-        if self._storage is SegmentStorage.NotStored:
-            return [0] * sweep_count
-
-        # Get sweep durations. This also handles SegmentStorage.First and Last
-        durations = self.durations(sweep_count)
-        return [int(round(d / dt)) for d in durations]
-
-    def storage(self):
-        """ Returns this segment's :class:`SegmentStorage`. """
-        return self._storage
 
     def value_base(self):
         """
@@ -2950,51 +3173,54 @@ class Segment(TreeNode):
         """ Returns the value ``SegmentIncrement`` for this segment. """
         return self._value_increment
 
-    def values(self, sweep_count, holding, relative):
-        """
-        Returns the target values of this segment, for the given number of
-        sweeps.
+    def _steps(sweep_count, base, delta, factor, mode,
+                from_holding, from_parameter, v_hold=None):
+        """ Returns the values or durations taken on by a segment. """
 
-        For example, if this is a ``Constant`` segment in a stimulus with 4
-        sweeps, and its value increases with 0.02 V per sweep from a base value
-        of -0.08 V, the returned values are ``[-0.08, -0.06, -0.04, -0.02]``.
+        # Logarithmic increments are not supported because I don't understand
+        # where the V-factor vs dV-factor selection is stored.
+        if mode > 4:
+            raise NotImplementedError(
+                'Segment with logarithmic increments or decrements.')
 
-        Note: These are the values for ``Constant`` segments. The
-        interpretation for other segment classes is unclear.
-
-        If unsupported features are encountered, a ``NotImplementedError`` is
-        raised.
-
-        Arguments:
-
-        ``sweep_count``
-            The number of sweeps
-        ``holding``
-            The holding potential; used if the segment is defined as "at
-            holding potential" or if ``relative==True``.
-        ``relative``
-            Set to ``True`` if this segment's value is set relative to the
-            holding potential.
-
-        """
-        if self._value_from_parameter:
+        # Setting from parameters is not supported
+        if from_parameter:
             # Note: Could get these from the Series?
-            raise NotImplementedError('Segment value set as parameter.')
+            raise NotImplementedError(
+                f'Segment values or duration set with parameter.')
 
-        # Always at holding potential (can ignore ``relative`` here).
-        if self._value_from_holding:
-            return [holding] * sweep_count
+        # Setting from holding potential
+        if from_holding:
+            return np.ones() * v_hold
 
-        # Get values, add holding if necessary
-        values = self._value_increment.sweep_values(
-            sweep_count,
-            self._value,
-            self._value_delta,
-            self._value_factor,
-        )
-        if relative:
-            return holding + values
-        return values
+        # Set indices for value calculation
+        i = np.arange(sweep_count)
+        if mode in (S.Decrease, S.LogDecrease):
+            i = i[::-1]
+        elif mode in (S.IncreaseInterleaved, S.LogIncreaseInterleaved,
+                      S.DecreaseInterleaved, S.LogDecreaseInterleaved):
+            # For 8 sweeps: 0, 2, 1, 4, 3, 6, 5, 7
+            # For 9 sweeps: 0, 2, 1, 4, 3, 6, 5, 8, 7
+            j = np.arange(sweep_count)
+            i[1:-1:2] = j[2::2]
+            i[2::2] = j[1:-1:2]
+            if mode in (S.DecreaseInterleaved, S.LogDecreaseInterleaved):
+                i = i[::-1]
+        elif mode is S.Alternate:
+            # For 8 sweeps: 0, 7, 1, 6, 2, 5, 3, 4
+            # For 9 sweeps: 0, 8, 1, 7, 2, 6, 3, 5, 4
+            j = np.arange(sweep_count)
+            m = (sweep_count + 1) // 2
+            i[1::2] = j[m:][::-1]
+            i[2::2] = j[1:m]
+        elif mode is S.LogToggle:
+            # For 8 sweeps: 0, 1, -1, 2, -2, 3, -3, 4
+            # For 9 sweeps: 0, 1, -1, 2, -2, 3, -3, 4, -4
+            i[1::2] = np.arange(sweep_count // 2) + 1
+            i[2::2] = -i[1:-1:2]
+
+        # Calculate values
+        return base * factor**i + delta * i
 
 
 class SegmentClass(enum.Enum):
@@ -3027,9 +3253,9 @@ class SegmentStorage(enum.Enum):
     Stored = 1
 
     # The next two determine more than just storage:
-    # "First Sweep: These segments are output only with the first Sweep of the
+    # "First Sweep: These segments are applied only on the first Sweep of the
     #  Series but are not stored."
-    # "Last Sweep: These segments are output only with the last Sweep of the
+    # "Last Sweep: These segments are applied only on the last Sweep of the
     #  Series but are not stored."
     First = 2
     Last = 3
@@ -3040,9 +3266,9 @@ class SegmentStorage(enum.Enum):
         elif self is SegmentStorage.NotStored:
             return 'Not stored'
         elif self is SegmentStorage.First:
-            return 'Not stored, output on first sweep only'
+            return 'Not stored, applied only on first sweep'
         else:
-            return 'Not stored, output on last sweep only'
+            return 'Not stored, applied only on last sweep'
 
 
 class SegmentIncrement(enum.Enum):
@@ -3057,7 +3283,7 @@ class SegmentIncrement(enum.Enum):
     LogIncreaseInterleaved = 7
     LogDecreaseInterleaved = 8
     LogAlternate = 9
-    # Note: The manual mentions a "toggle" mode, for V only
+    Toggle = 10
 
     def __str__(self):
         if self is SegmentIncrement.Increase:
@@ -3078,100 +3304,9 @@ class SegmentIncrement(enum.Enum):
             return 'Log interleave+'
         elif self is SegmentIncrement.LogDecreaseInterleaved:
             return 'Log interleave-'
-        else:
+        elif self is SegmentIncrement.LogAlternate:
             return 'Log alternate'
-
-    def format(self, base, delta, factor):
-        """
-        Formats this increment.
-
-        Note: The manual explains about a "t * factor" and a "dt * factor"
-        mode, but it's not clear where this is stored in the file.
-        """
-        if self.value < 5:
-            if delta == 0:
-                return f'constant at {base}'
-            return f'{self.name} from {base} with step {delta}'
-
-        if factor == 1:
-            return f'constant at {base}'
-
-        return f'{self.name} from {base} with dt {delta} and factor {factor}'
-
-    def sweep_order(self, n_sweeps):
-        """
-        Returns a list of array indices in the order specified by this segment
-        increment mode.
-
-        For example, for 6 sweeps and mode ``Increase``, it returns
-        ``[0, 1, 2, 3, 4, 5]``. For 5 sweeps and mode ``Alternate`` it returns
-        ``[0, 4, 1, 3, 2]``.
-
-        If unsupported features are encountered, a ``NotImplementedError`` is
-        raised.
-        """
-        S = SegmentIncrement
-        if self in (S.Increase, S.LogIncrease):
-            return np.arange(n_sweeps)
-        elif self in (S.Decrease, S.LogDecrease):
-            return np.arange(n_sweeps - 1, -1, -1)
-        elif self in (S.IncreaseInterleaved, S.LogIncreaseInterleaved):
-            # Interleaved
-            # The pattern given in the manual is not explained and only
-            # length-6 examples are given. Easy to come up with different
-            # interpretations of what an odd-numbered sequence looks like...
-            #indices = np.arange(n_sweeps)
-            #indices[1:-1:2] = range(2, n_sweeps, 2)
-            #indices[2::2] = range(1, n_sweeps - 1, 2)
-            #return indices
-            raise NotImplementedError('Segment with interleaved increase.')
-        elif self in (S.DecreaseInterleaved, S.LogDecreaseInterleaved):
-            # Interleaved
-            # The pattern given in the manual is not explained and only
-            # length-6 examples are given. Easy to come up with different
-            # interpretations of what an odd-numbered sequence looks like...
-            #indices = np.zeros(n_sweeps) - 1#, -1, -1) - 1
-            #indices[1:-1:2] = range(n_sweeps - 3, -1, -2)
-            #indices[2:-2:2] = range(n_sweeps - 2, 2, -2)
-            #return indices
-            raise NotImplementedError('Segment with interleaved decrease.')
-        elif self is S.Alternate:
-            indices = np.zeros(n_sweeps) * np.nan
-            nh = (1 + n_sweeps) // 2
-            indices[::2] = range(0, nh, 1)
-            indices[1::2] = range(n_sweeps - 1, nh - 1, -1)
-            return indices
-
-    def sweep_values(self, n_sweeps, base, delta, factor):
-        """
-        Returns the sequence specified by this order for the given number of
-        sweeps, base level, and "delta" or "factor" increments.
-
-        For example, for mode "Increasing" with a base of -80, a delta of 10,
-        and 4 sweeps, it returns [-80, -70, -60, -50].
-        """
-        # Logarithmic increments are not supported (because I don't understand
-        # how to select between the two logarithmic equations given in the
-        # manual).
-        if self.value > 4:
-            if factor == 1:
-                return np.ones(n_sweeps) * base
-            raise NotImplementedError(
-                'Segment with logarithmic increments or decrements.')
-        elif delta == 0:
-            return np.ones(n_sweeps) * base
-
-        values = base + delta * np.arange(n_sweeps)
-        return values[self.sweep_order(n_sweeps)]
-
-
-class NoSupportedDAChannelError(myokit.MyokitError):
-    """
-    Raised if no channel can be found in a stimulus to convert to a D/A
-    signal or protocol.
-    """
-    def __init__(self):
-        super().__init__('No supported DAC Channel found')
+        return 'Toggle'
 
 
 #

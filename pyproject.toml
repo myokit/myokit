@@ -128,7 +128,6 @@ source = ["myokit"]
 omit = [
     "myokit/gui/*",
     "myokit/__main__.py",
-    "myokit/formats/heka/*",
 ]
 
 [tool.coverage.report]

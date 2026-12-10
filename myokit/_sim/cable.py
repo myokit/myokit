@@ -257,8 +257,7 @@ class Simulation1d(myokit.CModule):
         self._time = 0
         self._state = list(self._default_state)
 
-    def run(
-            self, duration, log=None, log_interval=1.0, progress=None,
+    def run(self, duration, log=None, log_interval=1.0, progress=None,
             msg='Running Simulation1d'):
         """
         Runs a simulation and returns the logged results. Running a simulation
