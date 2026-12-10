@@ -784,7 +784,25 @@ class SweepSource:
         raise NotImplementedError
 
     def da(self, output_id, join_sweeps=False):
-        """ Like :meth:`channel`, but returns reconstructed D/A signals. """
+        """
+        Like :meth:`channel`, but returns _reconstructed_ D/A signals.
+
+        With ``join_sweeps=False``, the data is returned as a tuple
+        ``(times, sweeps)`` where ``times`` and ``sweeps`` are 2d numpy arrays
+        indexed so that ``times[i][j]`` is the ``j``-th time point for sweep
+        ``i``.
+
+        If ``join_sweeps=True`` the sweeps are joined together, and a tuple
+        ``(times, values)`` is returned ``times`` and ``values`` are 1d arrays.
+
+        Note that this method is intended to match the _recorded data_, which
+        may not include all voltages (or currents) applied to the cell. For
+        example, if a sweep is 1s long but sweeps are started every 5s, the
+        4s time at holding will not be included in the returned signals.
+        Similarly, some formats (i.e. HEKA) support steps in a stimulus
+        protocol that are applied but not recorded. These similarly will be
+        omitted from the returned signal.
+        """
         raise NotImplementedError
 
     def da_count(self):

@@ -5,6 +5,7 @@
 # This file is part of Myokit.
 # See https://github.com/myokit/myokit for copyright, sharing, and licensing.
 #
+import collections.abc
 import datetime
 import unittest
 
@@ -14,6 +15,13 @@ from shared import DIR_DATA, WarningCollector
 import myokit
 import myokit.formats
 import myokit.formats.heka as heka
+
+
+S1 = ('Constant, duration fixed at 0.01, value fixed at 0.0.',
+      'Constant, duration fixed at 0.01,'
+      ' value increase from -0.04 with step 0.01.',
+      'Constant, duration fixed at 0.01, value fixed at 0.01, not stored.',
+      'Constant, duration fixed at 0.01, value fixed at 0.0.')
 
 
 class HekaTestSuite:
@@ -247,6 +255,29 @@ class HekaTestSuite:
         tb -= tb[0]
         self.assertLess(np.max(np.abs(ta - tb)), 1e-15)
 
+    def check_stim_properties(
+            self, stimulus, label, sampling_interval,
+            sweep_count, sweep_interval, sweep_durations, sweep_samples,
+            all_segments_stored=True, supported_channel=0):
+        """ Check the main properties of a stimulus (sweep count etc). """
+        if not isinstance(sweep_durations, collections.abc.Sequence):
+            sweep_durations = [sweep_durations] * sweep_count
+        if not isinstance(sweep_samples, collections.abc.Sequence):
+            sweep_samples = [sweep_samples] * sweep_count
+
+        self.assertEqual(stimulus.label(), label)
+        self.assertEqual(stimulus.sampling_interval(), sampling_interval)
+        self.assertEqual(stimulus.sweep_count(), sweep_count)
+        self.assertEqual(stimulus.sweep_interval(), sweep_interval)
+        self.assertEqual(list(stimulus.sweep_durations()), sweep_durations)
+        self.assertEqual(list(stimulus.sweep_samples()), sweep_samples)
+        self.assertEqual(stimulus.all_segments_stored(), all_segments_stored)
+        if supported_channel is None:
+            self.assertIsNone(stimulus.supported_channel())
+        else:
+            self.assertIs(
+                stimulus.supported_channel(), stimulus[supported_channel])
+
 
 class HekTestSet1(HekaTestSuite, unittest.TestCase):
     """
@@ -361,6 +392,56 @@ class HekTestSet1(HekaTestSuite, unittest.TestCase):
 
         # Numerically check against reference
         self.check_against_reference(series, iseries)
+
+        # Check reading of stimulus
+        stimulus = series.stimulus()
+        self.check_stim_properties(stimulus, 'unit-test-1', 25e-6, 3, 0.1,
+                                   0.04, 1200, all_segments_stored=False)
+        channel = stimulus.supported_channel()
+        self.assertTrue(channel.supported())
+        self.assertEqual(channel.support_str(), 'Supported')
+        self.assertEqual(channel.amplifier_mode(), heka.AmplifierMode.VC)
+        self.assertEqual(channel.unit(), myokit.units.V)
+        self.assertEqual(channel.zero_segment(), 0)
+
+        self.assertEqual(len(channel), len(S1))
+        for i, ref in enumerate(S1):
+            with self.subTest(segment=1 + i):
+                self.assertEqual(str(channel[i]), ref)
+
+        ##############
+
+        #print(series.da_protocol())
+
+
+        # Check interpretation of stimulus
+
+
+        import matplotlib.pyplot as plt
+        fig = plt.figure()
+        ax = fig.add_subplot()
+
+        ts, vs = series.channel(1)
+        for t, v in zip(ts, vs):
+            ax.plot(t, v, 'k')
+            print(v)
+
+        ts, vs = stimulus.reconstruction()
+        for t, v in zip(ts, vs):
+            ax.plot(t, v, 'x')
+            pass
+        plt.show()
+
+
+        #for ssweep, csweep in zip(series, channel):
+        #    print(ssweep[1].values())
+        #    print()
+
+
+
+
+        #self.check_stim_values(channel, series, 1)
+
 
     def test_run2(self):
         # Tests the second series in the file. Changes listed below
