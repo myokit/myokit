@@ -3361,7 +3361,8 @@ class Model(ObjectWithMetaData, VarProvider):
                 for v in c.variables():
                     if v.name() == name:
                         return None, v, ('No component specified for:'
-                                f' "{name}". Did you mean "{v.qname()}" ?')
+                                         f' "{name}". Did you mean'
+                                         f' "{v.qname()}" ?')
 
             # No alternative component found
             msg = f'Unknown variable: "{name}".'

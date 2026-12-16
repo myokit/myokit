@@ -626,7 +626,7 @@ def add_ide_parser(subparsers):
 #
 # Import
 #
-def mmt_import(importer, path , target=None):
+def mmt_import(importer, path, target=None):
     """ Imports a model and saves it in mmt format. """
 
     # Get importer
