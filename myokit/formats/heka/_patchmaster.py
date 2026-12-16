@@ -1116,7 +1116,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
         out.append(f'     version {self._pmfile.version()}')
         out.append(f'Recorded on {self._time}')
         out.append(f'{len(self)} sweeps, {len(self._channel_names)} channels')
-        out.append(self._is_complete_str())
+        out.append(self.is_complete_str())
 
         # Info from amplifier state
         a = self.amplifier_state()

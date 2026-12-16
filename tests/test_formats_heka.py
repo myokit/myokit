@@ -418,6 +418,20 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertEqual(s.da_protocol(s.da_names()[0]), p)
         self.assertEqual(s.stimulus().protocol(), p)
 
+    def test_meta_str(self):
+        # Tests the meta_str() output against stored references
+
+        # 0: No compensations (except cfast)
+        # 4: Compensations enabled
+        for i in (0, 4):
+            with self.subTest(series=i):
+                # No compensations
+                s = self.root[0][i]
+                m = s.meta_str(verbose=True)
+                p = DIR_DATA / 'heka' / f'meta_str_{i}.txt'
+                # with open(p, 'w') as f: f.write(m)
+                self.assertEqual(m, p.read_text())
+
     def test_increments(self):
         # Test the segment increments
 
