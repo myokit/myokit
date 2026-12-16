@@ -450,10 +450,17 @@ class PatchMasterFileTest(unittest.TestCase):
             with self.subTest(series=i):
                 # No compensations
                 s = self.root[0][i]
-                m = s.meta_str(verbose=True)
+                m0 = s.meta_str(verbose=True)
                 p = DIR_DATA / 'heka' / f'meta_str_{i}.txt'
-                # with open(p, 'w') as f: f.write(m)
-                self.assertEqual(m, p.read_text())
+                # with open(p, 'w') as f: f.write(m0)
+                m1 = p.read_text()
+
+                # Cut out line containing absolute path to test file
+                m0, m1 = m0.splitlines(), m1.splitlines()
+                self.assertIn(str(self.path), m0[2])
+                del m0[2], m1[2]
+                m0, m1 = '\n'.join(m0), '\n'.join(m1)
+                self.assertEqual(m0, m1)
 
     def test_sweep(self):
         # Test less popular sweep methods
