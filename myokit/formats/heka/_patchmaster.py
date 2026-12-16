@@ -177,7 +177,7 @@ class PatchMasterFile:
 
         # Number of valid bundle items
         # Note: Unsigned would make more sense?
-        n_items = r.read('i')[0]  # noqa
+        n_items = r.read('i')[0]    # noqa: F841
 
         # Skip endianness and "reserved" bits
         f.seek(12, 1)  # 1 = offset from current position
@@ -551,9 +551,9 @@ class Group(TreeNode):
 
     def _read_properties(self, handle, reader):
         # See TreeNode._read_properties
-        mark = reader.read1('i')  # noqa
+        mark = reader.read1('i')    # noqa: F841
         self._label = reader.str(32)
-        text = reader.str(80)  # noqa
+        text = reader.str(80)       # noqa: F841
         self._number = reader.read1('i')
 
     def __str__(self):
@@ -1550,7 +1550,7 @@ class Trace(TreeNode):
         """ Returns a string version of the units on the time axis. """
         return myokit.units.s
 
-    def values(self, ignore_zero_offset=True):
+    def values(self, ignore_zero_segment=True):
         """
         Reads and returns this trace's data.
 
@@ -1570,13 +1570,20 @@ class Trace(TreeNode):
             # n_blocks = np.ceil(self._n / points_per_block)
             raise NotImplementedError('Interleaved data is not supported.')
 
-        if ignore_zero_offset:
+        if ignore_zero_segment:
             return d * self._data_scale
         return d * self._data_scale - self._data_zero
 
     def value_unit(self):
         """ Returns a string version of the units on the data axis. """
         return self._data_unit
+
+    def zero_segment_offset(self):
+        """
+        Returns the value that will be subtracted if "Subtract Zero Segment" is
+        enabled.
+        """
+        return self._data_zero
 
 
 # (* AmplifierState    = RECORD *)
@@ -2436,7 +2443,8 @@ class Stimulus(TreeNode):
         else:
             channel = self[channel]
         return channel._protocol(
-            self._sweep_count, self._dt, tu, vu, cu, n_digits)
+            self._sweep_count, self._sweep_interval, self._dt,
+            tu, vu, cu, n_digits)
 
     def reconstruction(self, channel=None, join_sweeps=False):
         """
@@ -2709,7 +2717,8 @@ class StimulusChannel(TreeNode):
         """ Return ``True`` if this channel is used for DA (writing). """
         return self._da_enabled
 
-    def _protocol(self, n, dt, tu='ms', vu='mV', cu='pA', n_digits=9):
+    def _protocol(self, sweep_count, sweep_interval, sampling_interval,
+                  tu='ms', vu='mV', cu='pA', n_digits=9):
         """
         Generates a :class:`myokit.Protocol` corresponding to this channel, or
         raises a ``NotImplementedError`` if unsupported features are required.
@@ -2734,10 +2743,12 @@ class StimulusChannel(TreeNode):
         values = []
         for seg in self:
             # Guaranteed to all be stored by check above
-            durations.append(seg._sample_counts(n, dt, True) * dt)
+            durations.append(seg._sample_counts(
+                sweep_count, sampling_interval, True) * sampling_interval)
 
             # Steps guaranteed to be constant by _supported() call
-            values.append(seg._values(n, self._v_hold, self._use_relative))
+            values.append(seg._values(
+                sweep_count, self._v_hold, self._use_relative))
 
         # Get unit conversion factors
         tf = float(myokit.Unit.conversion_factor(myokit.units.s, tu))
@@ -2747,23 +2758,24 @@ class StimulusChannel(TreeNode):
             df = float(myokit.Unit.conversion_factor(self._unit, cu))
 
         # Generate and return
-        t = 0
+        offset = 0
         p = myokit.Protocol()
-        for sweep in range(n):
+        for sweep in range(sweep_count):
+            t = offset
             for segment in range(len(self)):
                 d = durations[segment][sweep]
                 v = values[segment][sweep]
-
                 if d != 0:  # Silently ignore duration=0 steps
                     p.schedule(
                         level=round(v * df, n_digits),
                         start=round(t * tf, n_digits),
-                        duration=round(d * tf, n_digits),
-                    )
+                        duration=round(d * tf, n_digits))
                     t += d
+            offset = t if sweep_interval == 0 else (1 + sweep) * sweep_interval
+
         return p
 
-    def _reconstruction(self, sweep_count, sweep_interval, dt,
+    def _reconstruction(self, sweep_count, sweep_interval, sampling_interval,
                         join_sweeps=False):
         """
         Returns a reconstructed D/A signal corresponding to this stimulus
@@ -2793,7 +2805,8 @@ class StimulusChannel(TreeNode):
             # Note: values() returns values for unstored, but these will be
             # filtered out by combining with _sample_counts (n will be 0)
             vs = s._values(sweep_count, self._v_hold, self._use_relative)
-            ns = s._sample_counts(sweep_count, dt, include_unstored=False)
+            ns = s._sample_counts(
+                sweep_count, sampling_interval, include_unstored=False)
             for st, sv, n, v, offset in zip(times, values, ns, vs, offsets):
                 st.append(offset + np.arange(n))
 
@@ -2810,10 +2823,10 @@ class StimulusChannel(TreeNode):
             for i in range(1, sweep_count):
                 times[i] += (1 + times[i - 1][-1])
             for i in range(sweep_count):
-                times[i] = times[i] * dt
+                times[i] = times[i] * sampling_interval
         else:
             for i in range(sweep_count):
-                times[i] = i * sweep_interval + times[i] * dt
+                times[i] = i * sweep_interval + times[i] * sampling_interval
 
         # Join if requested, and return
         if join_sweeps:
@@ -2869,13 +2882,15 @@ class StimulusChannel(TreeNode):
             return str(e)
         return 'Supported'
 
-    def _sweep_sample_counts(self, n, dt, include_unstored):
+    def _sweep_sample_counts(
+            self, sweep_count, sampling_interval, include_unstored):
         """
         Returns the (intended) number of samples in each of this channel's
         sweeps.
         """
         return np.sum(np.array([
-            s._sample_counts(n, dt, include_unstored) for s in self]), axis=0)
+            s._sample_counts(sweep_count, sampling_interval, include_unstored)
+            for s in self]), axis=0)
 
     def zero_segment(self):
         """
@@ -3036,26 +3051,21 @@ class Segment(TreeNode):
             return 'from parameter'
 
         if delta == 0 and factor == 1:
-            return f'fixed at {base}'
-
-        if mode in (SegmentIncrement.INCREASE, SegmentIncrement.DECREASE):
-            m = 'in' if mode is SegmentIncrement.INCREASE else 'de'
-            if delta == 0:
-                return f'{m}creasing from {base} with factor {factor}'
-            elif factor == 1:
-                return f'{m}creasing from {base} with increment {delta}'
-            else:
-                return (f'{m}creasing from {base} with increment {delta} and'
-                        f' factor {factor}')
-
-        return f'{mode}, base {base}, delta {delta}, factor {factor}'
+            return f'{base}'
+        elif not mode.is_logarithmic():
+            if factor == 1:
+                return f'{mode}({base}, d={delta})'
+            elif delta == 0 and not mode.is_logarithmic():
+                return f'{mode}({base}, f={factor})'
+        return f'{mode}({base}, d={delta}, f={factor})'
 
     def duration_base(self):
         """
         Returns the base level (first sweep) duration for this segment, or
         ``None`` if the duration is set from a parameter.
         """
-        if self._duration_from_holding or self._duration_from_parameter:  # pragma: no cover  # noqa
+        if (self._duration_from_holding     # pragma: no cover
+                or self._duration_from_parameter):
             return None
         return self._duration
 
@@ -3094,7 +3104,8 @@ class Segment(TreeNode):
         Returns the base level (first sweep) value for this segment, or
         ``None`` if the value is set from a parameter or from holding.
         """
-        if self._value_from_holding or self._value_from_parameter:  # pragma: no cover  # noqa
+        if (self._value_from_holding    # pragma: no cover
+                or self._value_from_parameter):
             return None
         return self._value
 
@@ -3120,46 +3131,7 @@ class Segment(TreeNode):
         """ Returns the value ``SegmentIncrement`` for this segment. """
         return self._value_increment
 
-    def _steps(self, n, base, delta, factor, mode):
-        """
-        Returns the values or durations taken on by a segment.
-
-        Arguments:
-
-        ``n``
-            The number of sweeps that will be run.
-        ``base``
-            The "Voltage" or "Duration" value.
-        ``delta``
-            The "Increment" value used to update "Voltage" or "Duration"
-        ``factor``
-            The "Factor" value used to update "Voltage" or "Duration"
-        ``mode``
-            The :class:`SegmentIncrement` mode.
-
-        """
-
-        # Unhandled situation: non-constant single-use segment
-        # Manual does not say what happens, not near amp right now to check
-        if self._storage in (SegmentStorage.FIRST, SegmentStorage.LAST):
-            if not self._duration_delta == 0 and self._duration_factor == 1:
-                raise NotImplementedError(
-                    f'Unhandled case. Segment with storage {self._strage} has'
-                    f' non-constant value and/or duration: {self}.')
-
-        # Get indices
-        i = mode._indices(n)
-
-        # Non-logarithmic
-        if (not mode.is_logarithmic()) or factor == 1:
-            return base * factor**i + delta * i
-
-        # Logarithmic, with odd decision about first value
-        v = base + delta * factor**(i - 1)
-        v[0] = base
-        return v
-
-    def _sample_counts(self, n, dt, include_unstored):
+    def _sample_counts(self, sweep_count, sampling_interval, include_unstored):
         """
         Returns the sweep durations as integer multiples of the sampling
         interval.
@@ -3173,9 +3145,9 @@ class Segment(TreeNode):
 
         Arguments:
 
-        ``n``
+        ``sweep_count``
             The number of sweeps that will be run.
-        ``dt``
+        ``sampling_interval``
             The sampling interval.
         ``include_unstored``
             Set to ``True`` to return the sample counts if all segments had
@@ -3190,19 +3162,28 @@ class Segment(TreeNode):
         if self._duration_from_holding:
             raise NotImplementedError('Segment duration from v_hold')
 
+        # Unhandled situation: non-constant single-use segment
+        # Manual does not say what happens, not near amp right now to check
+        if self._storage in (SegmentStorage.FIRST, SegmentStorage.LAST):
+            if not (self._duration_delta == 0 and self._duration_factor == 1):
+                raise NotImplementedError(
+                    f'Unhandled case. Segment with storage {self._strage} has'
+                    f' non-constant duration: {self}.')
+
         # Not-stored and not including unstored? Then return 0
         stored = self._storage is SegmentStorage.STORED
         if not (stored or include_unstored):
-            return np.zeros(n, dtype=int)
+            return np.zeros(sweep_count, dtype=int)
 
         # Get durations, convert to sample counts
-        durations = self._steps(
-            n, self._duration_base, self._duration_delta,
-            self._duration_factor, self._duration_increment)
-        sample_counts = np.rint(durations / dt).astype(int)
+        durations = self._duration_increment.values(
+            sweep_count,
+            self._duration_base,
+            self._duration_delta,
+            self._duration_factor)
+        sample_counts = np.rint(durations / sampling_interval).astype(int)
 
-        # Note: First Sweep or Last Sweep storage with non-constant segments
-        # raises an exception inside _steps, so not handled here.
+        # Handle constant-valued FIRST and LAST
         if self._storage is SegmentStorage.FIRST:
             sample_counts[1:] = 0
         elif self._storage is SegmentStorage.LAST:
@@ -3210,7 +3191,7 @@ class Segment(TreeNode):
 
         return sample_counts
 
-    def _values(self, n, v_hold, relative):
+    def _values(self, sweep_count, v_hold, relative):
         """
         Returns the target values of this segment, for the given number of
         sweeps.
@@ -3242,11 +3223,22 @@ class Segment(TreeNode):
 
         # Value from holding potential (can ignore ``relative`` here).
         if self._value_from_holding:
-            return np.ones(n) * v_hold
+            return np.ones(sweep_count) * v_hold
+
+        # Unhandled situation: non-constant single-use segment
+        # Manual does not say what happens, not near amp right now to check
+        if self._storage in (SegmentStorage.FIRST, SegmentStorage.LAST):
+            if not (self._value_delta == 0 and self._value_factor == 1):
+                raise NotImplementedError(
+                    f'Unhandled case. Segment with storage {self._storage} has'
+                    f' non-constant duration: {self}.')
 
         # Get values, adding holding potential if needed
-        values = self._steps(n, self._value_base, self._value_delta,
-                             self._value_factor, self._value_increment)
+        values = self._value_increment.values(
+            sweep_count,
+            self._value_base,
+            self._value_delta,
+            self._value_factor)
         if relative:
             values += v_hold
 
@@ -3305,54 +3297,132 @@ class SegmentStorage(enum.Enum):
 
 class SegmentIncrement(enum.Enum):
     """
-    Segment increment mode (for time or voltage)
+    Segment increment mode (for time or voltage).
 
     In PatchMaster v2x versions, the "Log" modes are enabled by selecting
-    "dV * factor" or "dt * factor".
+    "dV * factor" for values, or "dt * factor" for durations.
+
+    Values are calculated either from Equation 1::
+
+        v[i] = b * f**i + d * i
+
+    or, for logarithmic increments with ``f != 1``, from
+
+        v[i = 0] = b
+        v[i > 0] = b + d * f**(i - 1)
+
+    Where ``b`` is the specified "base" value, ``d`` is the increment (or
+    "delta"), and ``f`` is a factor.
+
+    For n-sweeps, the indices ``i`` will range from ``0`` to ``n - 1``, with an
+    ordering specified by the increment type, as detailed below.
+
+    ``INCREASE``
+        A simple ordering from 0 to ``n - 1``, with values calculated from
+        Equation 1.
+        Example indice ordering: ``0, 1, 2, 3, 4...``.
+    ``INCREASE_R``
+        Like ``INCREASE`` but in reverse: this means it does not start at ``b``
+        but ends at it.
+        Example indice ordering: ``10, 9, 8, 7, ...``.
+    ``INCREASE_L``
+        For a factor ``f == 1`` this is the same as ``INCREASE``. For a factor
+        ``f != 1`` it uses the indices of ``INCREASE`` but with Equation 2.
+    ``INCREASE_LR``
+        Like ``INCREASE_L`` but in reverse (again ending at ``b``).
+    ``INTERLEAVE``
+        Like ``INCREASE`` but with a "three steps forward one step back"
+        sequence of indices (except for the initial and final steps).
+        Example indices with 8 sweeps: ``0, 2, 1, 4, 3, 6, 5, 7``.
+        Example indices with 9 sweeps: ``0, 2, 1, 4, 3, 6, 5, 8, 7``.
+    ``INTERLEAVE_R``
+        Like ``INTERLEAVE`` but in reverse.
+        Example indices with 8 sweeps: ``7, 5, 6, 3, 4, 1, 2, 0``.
+    ``INTERLEAVE_L``
+        For a factor ``f == 1`` this is the same as ``INTERLEAVE``, for
+        ``f != 1`` it uses the same indices but Equation 2.
+    ``INTERLEAVE_LR``
+        For a factor ``f == 1`` this is the same as ``INTERLEAVE_R``, for
+        ``f != 1`` it uses the same indices but Equation 2.
+    ``ALTERNATE``
+        Indices are alternatly taken from the sequence ``0, 1, 2, ...`` or from
+        ``n-1, n-2, n-3, ...``.
+        Example indices for 8 sweeps: ``0, 7, 1, 6, 2, 5, 3, 4``.
+        Example indices for 9 sweeps: ``0, 8, 1, 7, 2, 6, 3, 5, 4``.
+    ``ALTERNATE_L``
+        For a factor ``f == 1`` this is the same as ``ALTERNATE``. For a factor
+        ``f != 1`` it uses the indices of ``ALTERNATE`` but with Equation 2.
+    ``TOGGLE``
+        Indices start at ``0``, then alternately follow ``1, 2, 3, ...`` and
+        ``-1, -2, -3, ...``. As a result, values go both up and down from
+        ``b``.
+        Example indices with 8 sweeps: ``0, 1, -1, 2, -2, 3, -3, 4``
+        Example indices with 9 sweeps: ``0, 1, -1, 2, -2, 3, -3, 4, -4``
+
+    The NEXT version of the software introduces a second Toggle mode, but this
+    is not yet supported here.
+
+    The v2x versions call the reversed options "decreasing", which is a bit
+    confusing as the values do not decrease from the base value ``b``, but
+    instead traverse the increasing sequence in reverse.
+
+    For example, an increase with ``b = 2, d = 2, f = 1`` with 4 sweeps results
+    in ``2, 4, 6, 8`` while a "decrease" with the same parameters yields
+    ``8, 6, 4, 2``.
     """
     INCREASE = 0
-    DECREASE = 1
-    INCREASE_INTERLEAVED = 2
-    DECREASE_INTERLEAVED = 3
+    INCREASE_R = 1
+    INTERLEAVE = 2
+    INTERLEAVE_R = 3
     ALTERNATE = 4
-    LOG_INCREASE = 5
-    LOG_DECREASE = 6
-    LOG_INCREASE_INTERLEAVED = 7
-    LOG_DECREASE_INTERLEAVED = 8
-    LOG_ALTERNATE = 9
-    TOGGLE = 10
-    # TODO: In NEXT, there is a "Toggle Increment" and a "Toggle Potential"
-
-    def is_logarithmic(self):
-        return self.value > 4 and self.value < 10
+    INCREASE_L = 5
+    INCREASE_LR = 6
+    INTERLEAVE_L = 7
+    INTERLEAVE_LR = 8
+    ALTERNATE_L = 9
+    TOGGLE_INCREMENT = 10
+    TOGGLE_POTENTIAL = 11  # TODO: The value for "toggle potential" is a guess
 
     def __str__(self):
         if self is SegmentIncrement.INCREASE:
-            return 'Increase'
-        elif self is SegmentIncrement.DECREASE:
-            return 'Decrease'
-        elif self is SegmentIncrement.INCREASE_INTERLEAVED:
-            return 'Interleave+'
-        elif self is SegmentIncrement.DECREASE_INTERLEAVED:
-            return 'Interleave-'
+            return 'increase'
+        elif self is SegmentIncrement.INCREASE_R:
+            return 'increase_rev'
+        elif self is SegmentIncrement.INCREASE_L:
+            return 'increase_log'
+        elif self is SegmentIncrement.INCREASE_LR:
+            return 'increase_log_rev'
+        elif self is SegmentIncrement.INTERLEAVE:
+            return 'interleave'
+        elif self is SegmentIncrement.INTERLEAVE_R:
+            return 'interleave_rev'
+        elif self is SegmentIncrement.INTERLEAVE_L:
+            return 'interleave_log'
+        elif self is SegmentIncrement.INTERLEAVE_LR:
+            return 'interleave_log_rev'
         elif self is SegmentIncrement.ALTERNATE:
-            return 'Alternate'
-        elif self is SegmentIncrement.LOG_INCREASE:
-            return 'Log increase'
-        elif self is SegmentIncrement.LOG_DECREASE:
-            return 'Log decrease'
-        elif self is SegmentIncrement.LOG_INCREASE_INTERLEAVED:
-            return 'Log interleave+'
-        elif self is SegmentIncrement.LOG_DECREASE_INTERLEAVED:
-            return 'Log interleave-'
-        elif self is SegmentIncrement.LOG_ALTERNATE:
-            return 'Log alternate'
-        elif self is SegmentIncrement.TOGGLE:
-            return 'Toggle'
+            return 'alternate'
+        elif self is SegmentIncrement.ALTERNATE_L:
+            return 'alternate_log'
+        elif self is SegmentIncrement.TOGGLE_INCREMENT:
+            return 'toggle_increment'
+        elif self is SegmentIncrement.TOGGLE_POTENTIAL:
+            return 'toggle_potential'
         else:
             raise NotImplementedError('Unhandled increment type {self}')
 
-    def _indices(self, n):
+    def is_logarithmic(self):
+        """
+        Returns true if this increment mode uses the "logarithmic" equation.
+        """
+        return self in (
+            SegmentIncrement.INCREASE_L,
+            SegmentIncrement.INCREASE_LR,
+            SegmentIncrement.INTERLEAVE_L,
+            SegmentIncrement.INTERLEAVE_LR,
+            SegmentIncrement.ALTERNATE_L)
+
+    def indices(self, n):
         """
         Returns ``n`` indices ``i``, ordered according to this increment.
 
@@ -3361,21 +3431,21 @@ class SegmentIncrement(enum.Enum):
         """
         S = SegmentIncrement
         i = np.arange(n)
-        if self in (S.INCREASE, S.LOG_INCREASE):
+        if self in (S.INCREASE, S.INCREASE_L):
             return i
-        if self in (S.DECREASE, S.LOG_DECREASE):
+        if self in (S.INCREASE_R, S.INCREASE_LR):
             return i[::-1]
-        elif self in (S.INCREASE_INTERLEAVED, S.LOG_INCREASE_INTERLEAVED,
-                      S.DECREASE_INTERLEAVED, S.LOG_DECREASE_INTERLEAVED):
+        elif self in (S.INTERLEAVE, S.INTERLEAVE_L,
+                      S.INTERLEAVE_R, S.INTERLEAVE_LR):
             # For 8 sweeps: 0, 2, 1, 4, 3, 6, 5, 7
             # For 9 sweeps: 0, 2, 1, 4, 3, 6, 5, 8, 7
             j = np.arange(n)
             i[1:-1:2] = j[2::2]
             i[2::2] = j[1:-1:2]
-            if self in (S.DECREASE_INTERLEAVED, S.LOG_DECREASE_INTERLEAVED):  # pragma: no cover  # noqa
+            if self in (S.INTERLEAVE_R, S.INTERLEAVE_LR):
                 return i[::-1]
             return i
-        elif self in (S.ALTERNATE, S.LOG_ALTERNATE):  # pragma: no cover
+        elif self in (S.ALTERNATE, S.ALTERNATE_L):
             # For 8 sweeps: 0, 7, 1, 6, 2, 5, 3, 4
             # For 9 sweeps: 0, 8, 1, 7, 2, 6, 3, 5, 4
             j = np.arange(n)
@@ -3383,14 +3453,65 @@ class SegmentIncrement(enum.Enum):
             i[1::2] = j[m:][::-1]
             i[2::2] = j[1:m]
             return i
-        elif self is S.TOGGLE:  # pragma: no cover
+        elif self is S.TOGGLE_INCREMENT:
             # For 8 sweeps: 0, 1, -1, 2, -2, 3, -3, 4
             # For 9 sweeps: 0, 1, -1, 2, -2, 3, -3, 4, -4
             i[1::2] = np.arange(n // 2) + 1
             i[2::2] = -i[1:-1:2]
             return i
+        elif self is S.TOGGLE_POTENTIAL:
+            warnings.warn(f'Untested increment mode "{self}".')
+            # I think this should work as below, but the manual example looks
+            # like it has a sign error.
+            # For 4 sweeps: 0, 1, 0, 1
+            # For 5 sweeps: 0, 1, 0, 1, 0
+            i[1::2] = 1
+            i[2::2] = 0
+            return i
         else:
             raise NotImplementedError('Unhandled increment type {self}')
+
+    def values(self, n, base, delta, factor):
+        """
+        Returns ``n`` values or durations taken on by segments in this
+        increment mode.
+
+        Arguments:
+
+        ``n``
+            The number of sweeps that will be run.
+        ``base``
+            The base "Voltage" or "Duration" value.
+        ``delta``
+            The "Increment" value used to update "Voltage" or "Duration"
+        ``factor``
+            The "Factor" value used to update "Voltage" or "Duration"
+
+        """
+        # The NEXT manual says factor must in in [0.01, 10], but in the v2x
+        # manuals an example with f=-1 is given (although this example looks
+        # to be incorrect for the delta!=0 cases).
+        assert factor != 0, 'Unexpected factor = 0'
+
+        # Avoid numpy error on integer factor**-1
+        factor = float(factor)
+
+        # Toggle modes only use the increment. Assuming factor must always be 1
+        if (self.value > 9) and factor != 1:
+            raise NotImplementedError(
+                f'Unexpected factor != 1 in increment mode {self}')
+
+        # Get indices
+        i = self.indices(n)
+
+        # Non-logarithmic
+        if factor == 1 or not self.is_logarithmic():
+            return base * factor**i + delta * i
+
+        # Logarithmic, with odd decision about i=0
+        v = base + delta * factor**(i - 1)
+        v[i == 0] = base
+        return v
 
 
 #

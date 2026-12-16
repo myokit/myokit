@@ -16,48 +16,61 @@ import myokit
 import myokit.formats
 import myokit.formats.heka as heka
 
-S1 = ('Constant segment with duration fixed at 0.01 and value fixed at 0.0',
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' increasing from -0.04 with increment 0.01'),
-      ('Constant segment with duration fixed at 0.01 and value fixed at 0.01'
-       ' (Not stored)'),
-      'Constant segment with duration fixed at 0.01 and value fixed at 0.0')
+cs = 'Constant segment with duration'
+rs = 'Ramp segment with duration'
+ss = 'Sine wave segment with duration'
+S1 = (f'{cs} 0.01 and value 0.0',
+      f'{cs} 0.01 and value increase(-0.04, d=0.01)',
+      f'{cs} 0.01 and value 0.01 (Not stored)',
+      f'{cs} 0.01 and value 0.0')
 
-S2 = ('Constant segment with duration fixed at 0.01 and value fixed at 0.0',
-      'Constant segment with duration fixed at 0.01 and value fixed at 0.01',
-      'Constant segment with duration fixed at 0.01 and value fixed at 0.0')
+S2 = (f'{cs} 0.01 and value 0.0',
+      f'{cs} 0.01 and value 0.01',
+      f'{cs} 0.01 and value 0.0')
 
-S3 = ('Constant segment with duration fixed at 0.01 and value fixed at 0.0',
-      ('Constant segment with duration fixed at 0.01 and value increasing'
-       ' from 0.01 with factor 1.1'),
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' decreasing from 0.01 with factor 0.9'),
-      ('Constant segment with duration Log increase, base 0.01, delta 0.01,'
-       ' factor 1.0 and value fixed at 0.005'),
-      'Constant segment with duration fixed at 0.01 and value fixed at 0.0')
+S3 = (f'{cs} 0.01 and value 0.0',
+      f'{cs} 0.01 and value increase(0.01, f=1.1)',
+      f'{cs} 0.01 and value increase_rev(0.01, f=0.9)',
+      f'{cs} increase_log(0.01, d=0.01, f=1.0) and value 0.005',
+      f'{cs} 0.01 and value 0.0')
 
-S4 = ('Constant segment with duration fixed at 0.01 and value fixed at 0.0',
-      'Ramp segment with duration fixed at 0.01 and value fixed at 0.001',
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' decreasing from 0.0 with increment 0.001'),
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' Interleave+, base 0.0, delta 0.002, factor 1.0'),
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' Interleave-, base 0.0, delta 0.002, factor 1.0'),
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' Interleave-, base 0.0, delta 0.001, factor 1.0'),
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' Alternate, base 0.0, delta 0.001, factor 1.0'),
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' Alternate, base 0.0, delta 0.003, factor 1.0'),
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' Toggle, base 0.0, delta 0.001, factor 1.0'),
-      ('Constant segment with duration fixed at 0.01 and value'
-       ' Toggle, base 0.0, delta 0.002, factor 1.0'),
-      ('Sine wave segment with duration fixed at 0.03 and value'
-       ' decreasing from 0.02 with increment 0.001'),
-      ('Continuous segment with duration fixed at 0.01 and value'
-       ' fixed at 0.001'))
+S4 = (f'{cs} 0.01 and value 0.0',
+      f'{rs} 0.01 and value 0.001',
+      f'{cs} 0.01 and value increase_rev(0.0, d=0.001)',
+      f'{cs} 0.01 and value interleave(0.0, d=0.002)',
+      f'{cs} 0.01 and value interleave_rev(0.0, d=0.002)',
+      f'{cs} 0.01 and value interleave_rev(0.0, d=0.001)',
+      f'{cs} 0.01 and value alternate(0.0, d=0.001)',
+      f'{cs} 0.01 and value alternate(0.0, d=0.003)',
+      f'{cs} 0.01 and value toggle_increment(0.0, d=0.001)',
+      f'{cs} 0.01 and value toggle_increment(0.0, d=0.002)',
+      f'{ss} 0.03 and value increase_rev(0.02, d=0.001)',
+      'Continuous segment with duration 0.01 and value 0.001')
+
+P3 = '''
+[[protocol]]
+# Level  Start    Length   Period   Multiplier
+0.0      0.0      10.0     0.0      0
+10.0     10.0     10.0     0.0      0
+7.29     20.0     10.0     0.0      0
+5.0      30.0     10.0     0.0      0
+0.0      40.0     10.0     0.0      0
+0.0      500.0    10.0     0.0      0
+11.0     510.0    10.0     0.0      0
+8.1      520.0    10.0     0.0      0
+5.0      530.0    20.0     0.0      0
+0.0      550.0    10.0     0.0      0
+0.0      1000.0   10.0     0.0      0
+12.1     1010.0   10.0     0.0      0
+9.0      1020.0   10.0     0.0      0
+5.0      1030.0   30.0     0.0      0
+0.0      1060.0   10.0     0.0      0
+0.0      1500.0   10.0     0.0      0
+13.31    1510.0   10.0     0.0      0
+10.0     1520.0   10.0     0.0      0
+5.0      1530.0   40.0     0.0      0
+0.0      1570.0   10.0     0.0      0
+'''.strip()
 
 
 class PatchMasterFileTest(unittest.TestCase):
@@ -128,7 +141,7 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertRaisesRegex(KeyError, 'Group not found: X', root.group, 'X')
 
     def test_get_series(self):
-        # Tests loading series from a group
+        # Tests loading Series from a Group
         g = self.root[0]
 
         # Test direct access and sequence access
@@ -157,7 +170,7 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertEqual(list(g.complete_series()), g[0:8])
 
     def test_get_series_data(self):
-        # Tests loading data from a series
+        # Tests loading data from a Series or Trace
         s = self.root[0][0]
 
         # Access to data via channel() method
@@ -207,28 +220,180 @@ class PatchMasterFileTest(unittest.TestCase):
                     np.mean(t2[1:] - t2[:-1]), dt, delta=1e-18)
 
         # Same data accessed via trace: offsets to sweeps not provided
-        for i, sw in enumerate(s):
-            with self.subTest(sweep=i):
-                t2 = sw[0].times()
-                self.assertAlmostEqual(
-                    np.mean(t2[1:] - t2[:-1]), dt, delta=1e-18)
-                self.assertArqual(vs0[i], sw[0].values())
+        with WarningCollector() as c:
+            for i, sw in enumerate(s):
+                with self.subTest(sweep=i):
+                    t2 = sw[0].times()
+                    self.assertAlmostEqual(
+                        np.mean(t2[1:] - t2[:-1]), dt, delta=1e-18)
+                    self.assertArqual(vs0[i], sw[0].values())
+        self.assertIn('not stored', c.text())
 
-        # Zero-segment correction
+        # Zero-segment correction: Hard to test, zero in all test files!
+        for i, sweep in enumerate(s):
+            for j, trace in enumerate(sweep):
+                with self.subTest(sweep=i, trace=j):
+                    self.assertEqual(trace.zero_segment_offset(), 0)
         with WarningCollector() as c:
             ts0, vs0 = s.channel(
                 1, join_sweeps=True, ignore_zero_segment=True)
             ts1, vs1 = s.channel(
                 1, join_sweeps=True, ignore_zero_segment=False)
             self.assertArqual(ts0, ts1)
+            # If not zero, next test would have to change
+            self.assertArqual(vs0, vs1)
+        self.assertIn('not stored', c.text())
 
+        # Access by name
+        names = s.channel_names()
+        self.assertEqual(len(names), 2)
+        self.assertEqual(s.channel_count(), 2)
+        with WarningCollector() as c:
+            ts0, vs0 = s.channel(0, join_sweeps=True)
+            ts1, vs1 = s.channel(names[0], join_sweeps=True)
+            self.assertArqual(vs0, vs1)
+            ts0, vs0 = s.channel(1, join_sweeps=True)
+            ts1, vs1 = s.channel(names[1], join_sweeps=True)
+            self.assertArqual(vs0, vs1)
+        self.assertIn('not stored', c.text())
 
+        # Access to names and units
+        self.assertEqual(s.channel_names(0), names[0])
+        self.assertEqual(s.channel_names(1), names[1])
+        self.assertRaises(IndexError, s.channel_names, 2)
+        units = s.channel_units()
+        self.assertEqual(len(units), 2)
+        self.assertEqual(s.channel_units(0), units[0])
+        self.assertEqual(s.channel_units(1), units[1])
+        self.assertRaises(IndexError, s.channel_units, 2)
 
+        # Not mutable
+        names[1] = names[1] + 'hiya'
+        units[1] = None
+        self.assertNotEqual(s.channel_names(1), names[1])
+        self.assertNotEqual(s.channel_units(1), units[1])
 
+    def test_get_series_da(self):
+        # Test loading DA reconstructions from a Series
+        s = self.root[0][0]
 
+        # Access to names and units
+        names = s.da_names()
+        self.assertEqual(len(names), 1)
+        self.assertEqual(s.da_count(), 1)
+        self.assertEqual(s.da_names(0), names[0])
+        self.assertRaises(IndexError, s.da_names, 1)
+        units = s.da_units()
+        self.assertEqual(len(units), 1)
+        self.assertEqual(s.da_units(0), units[0])
+        self.assertRaises(IndexError, s.da_units, 1)
 
+        # Not mutable
+        names[0] = names[0] + 'hiya'
+        units[0] = None
+        self.assertNotEqual(s.da_names(0), names[0])
+        self.assertNotEqual(s.da_units(0), units[0])
 
+        # da() just reroutes to stimulus.reconstruction
+        with WarningCollector() as c:
+            ts0, vs0 = s.da(join_sweeps=True)
+            ts1, vs1 = s.stimulus().reconstruction(join_sweeps=True)
+        self.assertIn('protocol omits these', c.text())
+        self.assertArqual(ts0, ts1)
+        self.assertArqual(vs0, vs1)
 
+    def test_increments(self):
+        # Test the segment increments
+
+        m = heka.SegmentIncrement.INCREASE
+        self.assertEqual(str(m), 'increase')
+        self.assertEqual(list(m.indices(10)), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+        self.assertEqual(list(m.values(5, 10, 10, 1)), [10, 20, 30, 40, 50])
+        self.assertEqual(list(m.values(5, 10, -10, 1)), [10, 0, -10, -20, -30])
+        self.assertEqual(list(m.values(5, 2, 0, 2)), [2, 4, 8, 16, 32])
+        self.assertEqual(list(m.values(5, 64, 0, 0.5)), [64, 32, 16, 8, 4])
+        self.assertEqual(list(m.values(5, 3, 1, 3)), [3, 10, 29, 84, 247])
+        self.assertArqual(
+            m.values(5, -6, 2, 1.2), [-6, -5.2, -4.64, -4.368, -4.4416], 1e-14)
+
+        m = heka.SegmentIncrement.INCREASE_L
+        self.assertEqual(str(m), 'increase_log')
+        self.assertEqual(list(m.indices(10)), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+        self.assertEqual(list(m.values(5, 10, 10, 1)), [10, 20, 30, 40, 50])
+        self.assertArqual(
+            m.values(5, -60, 20, 1.2), [-60, -40, -36, -31.2, -25.44], 1e-14)
+
+        m = heka.SegmentIncrement.INCREASE_R
+        self.assertEqual(str(m), 'increase_rev')
+        self.assertEqual(list(m.indices(10)), [9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+        self.assertArqual(
+            m.values(5, -6, 2, 1.2), [-4.4416, -4.368, -4.64, -5.2, -6], 1e-14)
+
+        m = heka.SegmentIncrement.INCREASE_LR
+        self.assertEqual(str(m), 'increase_log_rev')
+        self.assertEqual(list(m.indices(10)), [9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+        self.assertArqual(
+            m.values(5, -60, 20, 1.2), [-25.44, -31.2, -36, -40, -60], 1e-14)
+
+        m = heka.SegmentIncrement.INTERLEAVE
+        self.assertEqual(str(m), 'interleave')
+        self.assertEqual(list(m.indices(9)), [0, 2, 1, 4, 3, 6, 5, 8, 7])
+        self.assertEqual(list(m.indices(10)), [0, 2, 1, 4, 3, 6, 5, 8, 7, 9])
+        self.assertEqual(list(m.values(5, -6, 1, 1)), [-6, -4, -5, -2, -3])
+        self.assertArqual(
+            m.values(5, -6, 2, 1.2), [-6, -4.64, -5.2, -4.4416, -4.368], 1e-14)
+
+        m = heka.SegmentIncrement.INTERLEAVE_L
+        self.assertEqual(str(m), 'interleave_log')
+        self.assertEqual(list(m.indices(9)), [0, 2, 1, 4, 3, 6, 5, 8, 7])
+        self.assertEqual(list(m.indices(10)), [0, 2, 1, 4, 3, 6, 5, 8, 7, 9])
+        self.assertArqual(
+            m.values(5, -60, 20, 1.2), [-60, -36, -40, -25.44, -31.2], 1e-14)
+
+        m = heka.SegmentIncrement.INTERLEAVE_R
+        self.assertEqual(str(m), 'interleave_rev')
+        self.assertEqual(list(m.indices(9)), [7, 8, 5, 6, 3, 4, 1, 2, 0])
+        self.assertEqual(list(m.indices(10)), [9, 7, 8, 5, 6, 3, 4, 1, 2, 0])
+        self.assertArqual(
+            m.values(5, -6, 2, 1.2), [-4.368, -4.4416, -5.2, -4.64, -6], 1e-14)
+
+        m = heka.SegmentIncrement.INTERLEAVE_LR
+        self.assertEqual(str(m), 'interleave_log_rev')
+        self.assertEqual(list(m.indices(9)), [7, 8, 5, 6, 3, 4, 1, 2, 0])
+        self.assertEqual(list(m.indices(10)), [9, 7, 8, 5, 6, 3, 4, 1, 2, 0])
+        self.assertArqual(
+            m.values(5, -60, 20, 1.2), [-31.2, -25.44, -40, -36, -60], 1e-14)
+
+        m = heka.SegmentIncrement.ALTERNATE
+        self.assertEqual(str(m), 'alternate')
+        self.assertEqual(list(m.indices(9)), [0, 8, 1, 7, 2, 6, 3, 5, 4])
+        self.assertEqual(list(m.indices(10)), [0, 9, 1, 8, 2, 7, 3, 6, 4, 5])
+        self.assertEqual(list(m.values(5, -6, 2, 1)), [-6, 2, -4, 0, -2])
+
+        m = heka.SegmentIncrement.ALTERNATE_L
+        self.assertEqual(str(m), 'alternate_log')
+        self.assertEqual(list(m.indices(9)), [0, 8, 1, 7, 2, 6, 3, 5, 4])
+        self.assertEqual(list(m.indices(10)), [0, 9, 1, 8, 2, 7, 3, 6, 4, 5])
+        self.assertArqual(
+            m.values(5, -60, 20, 1.2), [-60, -25.44, -40, -31.2, -36], 1e-14)
+
+        m = heka.SegmentIncrement.TOGGLE_INCREMENT
+        self.assertEqual(str(m), 'toggle_increment')
+        self.assertEqual(
+            list(m.indices(10)), [0, 1, -1, 2, -2, 3, -3, 4, -4, 5])
+        self.assertEqual(list(m.values(10, -60, 10, 1)),
+                         [-60, -50, -70, -40, -80, -30, -90, -20, -100, -10])
+
+        m = heka.SegmentIncrement.TOGGLE_POTENTIAL
+        self.assertEqual(str(m), 'toggle_potential')
+        with WarningCollector() as c:
+            self.assertEqual(list(m.indices(6)), [0, 1, 0, 1, 0, 1])
+            self.assertEqual(list(m.indices(7)), [0, 1, 0, 1, 0, 1, 0])
+            self.assertEqual(list(m.values(4, -6, 2, 1)), [-6, -4, -6, -4])
+            self.assertRaisesRegex(
+                NotImplementedError, 'Unexpected factor != 1',
+                m.values, 4, -6, 2, 2)
+        self.assertIn('Untested increment mode', c.text())
 
 
 class HekaTestSuite:
@@ -291,15 +456,6 @@ class HekaTestSuite:
             self.assertIs(x, group[i])
             i += 1
         self.assertEqual(i, 9)
-
-        # Test complete_series iterator
-        #TODO: Changing-duration segment is not read correctly
-        #for x in group.complete_series():
-        #    print(x)
-        # Error in test file
-        #x = list(group.series())
-        #y = list(group.complete_series())
-        #self.assertEqual(x, y)
 
     def check_series(
             self, series, label, ns, time_str, tz_str='UTC',
@@ -482,9 +638,6 @@ class HekaTestSuite:
 
         ta = d.time()
         tb = trace.times()
-        # Remove silly offsets if present
-        #ta -= ta[0]
-        #tb -= tb[0]
         self.assertLess(np.max(np.abs(ta - tb)), 1e-15)
 
     def check_stim_properties(
@@ -532,7 +685,7 @@ class HekaTestSuite:
         self.assertEqual(len(t1), len(v1))
         self.assertEqual(len(t0), len(t1))
 
-        # Remove silly offset in data, if present
+        # Remove hardware timing offset in data, if present
         t0 -= t0[0]
 
         # Check times
@@ -707,6 +860,11 @@ class HekaTestSet1(HekaTestSuite, unittest.TestCase):
             self.check_stim_reconstruction(series, 1, stimulus)
         self.assertGreater(c.count(), 1)
         self.assertIn('not stored', c.text())
+
+        # Can't get protocol
+        self.assertRaisesRegex(
+            NotImplementedError, 'segments that are applied but not stored',
+            series.da_protocol)
 
     def test_run2(self):
         # Tests the second series in the file. Changes listed below
@@ -1165,6 +1323,11 @@ class HekaTestSet1(HekaTestSuite, unittest.TestCase):
 
         # Check reconstructed V against recorded V
         self.check_stim_reconstruction(series, 1, stimulus)
+
+        # Check protocol against static version
+        p = series.da_protocol()
+        self.assertIsInstance(p, myokit.Protocol)
+        self.assertEqual(p.code(), P3)
 
     def test_run8(self):
         #  Check unit-test-8, Increments
