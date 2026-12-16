@@ -134,7 +134,7 @@ myokit.formats.heka
 - :class:`myokit.formats.heka.Filter2Type`
 - :class:`myokit.formats.heka.Group`
 - :meth:`myokit.formats.heka.importers`
-- :class:`myokit.formats.heka.NoSupportedDAChannelError`
+- :class:`myokit.formats.heka.NoDAChannelError`
 - :class:`myokit.formats.heka.PatchMasterFile`
 - :class:`myokit.formats.heka.PatchMasterImporter`
 - :class:`myokit.formats.heka.PulsedFile`
