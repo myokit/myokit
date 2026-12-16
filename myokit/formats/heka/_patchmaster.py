@@ -741,7 +741,8 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
         # (Supported) DA channels - read from Stimulus
         self._da_channels = self._stimulus.da_channels(supported_only=True)
-        self._da_names = [f'DA-{1 + i}' for i in range(len(self._da_channels))]
+        self._da_names = [
+            f'Stim-{1 + i}' for i in range(len(self._da_channels))]
         self._da_units = [c.unit() for c in self._da_channels]
 
         # Amplifier states (if stored in .amp file)
@@ -863,7 +864,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
     def da_protocol(self, output_id):
         # Get channel object based on _da_names index/names
         if isinstance(output_id, str):
-            channel = self._da_names.index(output_id)
+            output_id = self._da_names.index(output_id)
         channel = self._da_channels[output_id]
 
         return self._stimulus.protocol(
@@ -938,6 +939,17 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
         return True
 
+    def is_complete_str(self):
+        """ Returns a string based on :meth:`is_complete()`. """
+        complete = self.is_complete()
+        if complete is None:  # pragma: no cover
+            return 'Unknown'
+        if complete:
+            return 'All sweeps ran and completed'
+        if self._intended_sweep_count == len(self):  # pragma: no cover
+            return 'Final sweep incomplete'
+        return f'Ran {len(self)} out of {self._intended_sweep_count} sweeps'
+
     def label(self):
         """ Returns this series's label. """
         return self._label
@@ -947,9 +959,9 @@ class Series(TreeNode, myokit.formats.SweepSource):
         """
         Implementation of :meth:`myokit.formats.SweepSource.log()`.
 
-        A D/A reconstruction will be included if ``include_da`` is set to True,
-        the stimulus type is supported, and if all segments of the stimulus are
-        stored.
+        A D/A reconstruction will be included if ``include_da`` is set to
+        ``True`` and the stimulus type is supported. If all segments of the
+        stimulus are stored a protocol will also be added to the log meta data.
 
         Sweep starts in the Patchmaster format can be derived from the stimulus
         information (the intended start) or from the logged system time at the
@@ -976,13 +988,9 @@ class Series(TreeNode, myokit.formats.SweepSource):
             da_names = [f'{i}.da' for i in range(len(da_names))]
 
         # Don't include DA if...
-        if include_da:
-            if len(self._da_channels) == 0:
-                # No supported channels available
-                include_da = False
-            elif not self._stimulus.all_segments_stored():
-                # The stimulus contains unstored segments
-                include_da = False
+        if include_da and len(self._da_channels) == 0:
+            # No supported channels available
+            include_da = False
 
         # Populate log
         log.set_time_key('time')
@@ -1015,10 +1023,10 @@ class Series(TreeNode, myokit.formats.SweepSource):
                     log.cmeta[name]['original_name'] = self._channel_names[j]
                     log.cmeta[name]['unit'] = self._channel_units[j]
             if include_da:
-                for j, name in enumerate(da_names):
+                for j, da_name in enumerate(da_names):
                     _, vs = self.da(j, join_sweeps=False)
                     for i, sweep in enumerate(self):
-                        name = f'{i}.{name}'
+                        name = f'{i}.{da_name}'
                         log[name] = vs[i]
                         log.cmeta[name]['original_name'] = self._da_names[j]
                         log.cmeta[name]['unit'] = self._da_units[j]
@@ -1049,7 +1057,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
                 log.meta[f'{pre}c_fast_amp1_pF'] = cf[0]
                 log.meta[f'{pre}c_fast_amp2_pF'] = cf[1]
                 log.meta[f'{pre}c_fast_tau2_us'] = cf[2]
-            else:
+            else:  # pragma: no cover
                 log.meta[f'{pre}c_fast_compensation_enabled'] = 'false'
             log.meta[f'{pre}c_slow_pF'] = a.c_slow()
             if a.c_slow_enabled():
@@ -1078,27 +1086,22 @@ class Series(TreeNode, myokit.formats.SweepSource):
         stimulus = self.stimulus()
         log.meta['sampling_interval_ms'] = stimulus.sampling_interval() * 1000
         log.meta['sweep_count'] = stimulus.sweep_count()
-        log.meta['n_da_channels'] = len(self._da_channels)
-        if include_da and self._n_da_channels == 1:
-            c = self._da_channels[0]
-            log.meta['amplifier_mode'] = str(c.amplifier_mode())
-            log.meta['protocol'] = c.stimulus().protocol(i).code()
-        elif include_da:
-            for i, c in enumerate(self._da_channels):
-                log.meta[f'amplifier_mode_{1 + i}'] = str(c.amplifier_mode())
-                log.meta[f'protocol_{1 + i}'] = c.stimulus().protocol(i).code()
+        if include_da:
+            log.meta['n_da_channels'] = len(self._da_channels)
+            if self._stimulus.all_segments_stored():
+                if len(self._da_channels) == 1:
+                    c = self._da_channels[0]
+                    log.meta['amplifier_mode'] = str(c.amplifier_mode())
+                    log.meta['protocol'] = c.parent().protocol(c).code()
+                else:  # pragma: no cover
+                    for i, c in enumerate(self._da_channels):
+                        log.meta[f'amplifier_mode_{1 + i}'] = \
+                            str(c.amplifier_mode())
+                        log.meta[f'protocol_{1 + i}'] = \
+                            c.parent().protocol(c).code()
 
         # Add completion status
-        complete = self.is_complete()
-        if complete is None:
-            c = 'Unknown'
-        elif complete is True:
-            c = 'All sweeps ran and completed'
-        elif self._intended_sweep_count == len(self):
-            c = 'Final sweep incomplete'
-        else:
-            c = f'Ran {len(self)} out of {self._intended_sweep_count} sweeps'
-        log.meta['completed'] = c
+        log.meta['completed'] = self.is_complete_str()
 
         return log
 
@@ -1112,21 +1115,8 @@ class Series(TreeNode, myokit.formats.SweepSource):
         out.append(f'     {self._pmfile.path()}')
         out.append(f'     version {self._pmfile.version()}')
         out.append(f'Recorded on {self._time}')
-        out.append(f'{len(self)} sweeps,'
-                   f' {len(self._channel_names)} channels')
-
-        # Completion status
-        c = self.is_complete()
-        if c is None:
-            out.append('Unable to determine if recording was completed: no DA'
-                       ' channel available to compare against.')
-        elif c:
-            out.append('Complete recording: all sweeps ran and completed.')
-        elif self._intended_sweep_count == len(self):
-            out.append('Incomplete recording: final sweep not completed.')
-        else:
-            out.append(f'Incomplete recording: {len(self)} out of'
-                       f' {self._intended_sweep_count} sweeps run.')
+        out.append(f'{len(self)} sweeps, {len(self._channel_names)} channels')
+        out.append(self._is_complete_str())
 
         # Info from amplifier state
         a = self.amplifier_state()
@@ -1139,7 +1129,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
             out.append(f'  Stimulus filter: {a.stimulus_filter_str()}')
             # Voltage info
             out.append(f'  Holding potential: {a.v_hold()} mV')
-            if a.ljp():
+            if a.ljp():  # pragma: no cover
                 out.append(f'  LJP correction: {round(a.ljp(), 4)} mV')
             else:
                 out.append('  LJP correction: no correction')

@@ -297,20 +297,23 @@ class PatchMasterFileTest(unittest.TestCase):
         # da() just reroutes to stimulus.reconstruction
         with WarningCollector() as c:
             ts0, vs0 = s.da(0, join_sweeps=True)
-            ts1, vs1 = s.stimulus().reconstruction(join_sweeps=True)
+            ts1, vs1 = s.da(s.da_names()[0], join_sweeps=True)
+            ts2, vs2 = s.stimulus().reconstruction(join_sweeps=True)
         self.assertIn('protocol omits these', c.text())
-        self.assertArqual(ts0, ts1)
-        self.assertArqual(vs0, vs1)
+        self.assertArqual(ts0, ts2)
+        self.assertArqual(vs0, vs2)
+        self.assertArqual(ts1, ts2)
+        self.assertArqual(vs1, vs2)
 
     def test_log(self):
         # Test DataLog generation.
-        s = self.root[0][4]
+        s = self.root[0][0]
 
         # Plain version
         with WarningCollector() as c:
             log = s.log()
         self.assertIn('applied but not stored', c.text())
-        self.assertEqual(len(log), 7)
+        self.assertEqual(len(log), 10)
         self.assertIn('time', log)
         self.assertIn('0.0.channel', log)
         self.assertIn('0.1.channel', log)
@@ -318,20 +321,28 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertIn('1.1.channel', log)
         self.assertIn('2.0.channel', log)
         self.assertIn('2.1.channel', log)
+        self.assertIn('0.0.da', log)
+        self.assertIn('1.0.da', log)
+        self.assertIn('2.0.da', log)
+
         with WarningCollector() as c:
             self.assertArqual(log.time(), s[0][0].times())
+            ts, ds = s.da(0)
             self.assertArqual(log['channel', 0, 0], s[0][0].values())
             self.assertArqual(log['channel', 0, 1], s[0][1].values())
             self.assertArqual(log['channel', 1, 0], s[1][0].values())
             self.assertArqual(log['channel', 1, 1], s[1][1].values())
             self.assertArqual(log['channel', 2, 0], s[2][0].values())
             self.assertArqual(log['channel', 2, 1], s[2][1].values())
+            self.assertArqual(log['da', 0, 0], ds[0])
+            self.assertArqual(log['da', 1, 0], ds[1])
+            self.assertArqual(log['da', 2, 0], ds[2])
         self.assertIn('applied but not stored', c.text())
 
         # Native names
         with WarningCollector() as c:
             log = s.log(use_names=True)
-            self.assertEqual(len(log), 7)
+            self.assertEqual(len(log), 10)
             self.assertArqual(log.time(), s[0][0].times())
             self.assertArqual(log['Imon-1', 0], s[0][0].values())
             self.assertArqual(log['Vmon-1', 0], s[0][1].values())
@@ -339,17 +350,23 @@ class PatchMasterFileTest(unittest.TestCase):
             self.assertArqual(log['Vmon-1', 1], s[1][1].values())
             self.assertArqual(log['Imon-1', 2], s[2][0].values())
             self.assertArqual(log['Vmon-1', 2], s[2][1].values())
+            self.assertArqual(log['Stim-1', 0], ds[0])
+            self.assertArqual(log['Stim-1', 1], ds[1])
+            self.assertArqual(log['Stim-1', 2], ds[2])
         self.assertIn('applied but not stored', c.text())
 
         # Joined sweeps
         with WarningCollector() as c:
             log = s.log(join_sweeps=True)
+            self.assertEqual(len(log), 4)
             ti, i = s.channel(0, join_sweeps=True)
             tv, v = s.channel(1, join_sweeps=True)
+            _, d = s.da(0, join_sweeps=True)
         self.assertArqual(log.time(), ti)
         self.assertArqual(log.time(), tv)
         self.assertArqual(log['channel', 0], i)
         self.assertArqual(log['channel', 1], v)
+        self.assertArqual(log['da', 0], d)
 
         # Real start times - joined sweeps are needed to see the effect
         with WarningCollector() as c:
@@ -360,6 +377,46 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertArqual(log.time(), tv)
         self.assertArqual(log['channel', 0], i)
         self.assertArqual(log['channel', 1], v)
+
+        # Test selected meta data properties
+        self.assertEqual(log.meta['c_fast_compensation_enabled'], 'true')
+        self.assertEqual(log.meta['c_slow_compensation_enabled'], 'false')
+        self.assertEqual(log.meta['r_series_compensation_enabled'], 'false')
+        self.assertEqual(log.meta['n_da_channels'], '1')
+        self.assertNotIn('protocol', log.meta)
+
+        with WarningCollector() as c:
+            log = self.root[0][1].log()
+        self.assertEqual(log.meta['c_fast_compensation_enabled'], 'true')
+        self.assertEqual(log.meta['c_slow_compensation_enabled'], 'true')
+        self.assertEqual(log.meta['r_series_compensation_enabled'], 'true')
+        self.assertEqual(log.meta['n_da_channels'], '1')
+        self.assertNotIn('protocol', log.meta)
+
+        with WarningCollector() as c:
+            log = self.root[0][6].log()
+        self.assertEqual(log.meta['c_fast_compensation_enabled'], 'true')
+        self.assertEqual(log.meta['c_slow_compensation_enabled'], 'true')
+        self.assertEqual(log.meta['r_series_compensation_enabled'], 'false')
+        self.assertEqual(log.meta['n_da_channels'], '1')
+        self.assertIn('protocol', log.meta)
+
+        with WarningCollector() as c:
+            log = self.root[0][7].log()
+        self.assertEqual(log.meta['c_fast_compensation_enabled'], 'true')
+        self.assertEqual(log.meta['c_slow_compensation_enabled'], 'true')
+        self.assertEqual(log.meta['r_series_compensation_enabled'], 'false')
+        self.assertNotIn('n_da_channels', log.meta)
+
+    def test_get_protocol(self):
+        # Tests access to protocol methods (not the actual output, that happens
+        # below)
+        s = self.root[0][5]
+
+        p = s.da_protocol(0)
+        self.assertIsInstance(p, myokit.Protocol)
+        self.assertEqual(s.da_protocol(s.da_names()[0]), p)
+        self.assertEqual(s.stimulus().protocol(), p)
 
     def test_increments(self):
         # Test the segment increments
@@ -453,6 +510,20 @@ class PatchMasterFileTest(unittest.TestCase):
                 NotImplementedError, 'Unexpected factor != 1',
                 m.values, 4, -6, 2, 2)
         self.assertIn('Untested increment mode', c.text())
+
+    def test_completion_checks(self):
+        # Checks series is_complete checks
+
+        s = self.root[0][0]
+        self.assertTrue(s.is_complete())
+        self.assertEqual(s.is_complete_str(), 'All sweeps ran and completed')
+
+        s = self.root[0][8]
+        self.assertFalse(s.is_complete())
+        self.assertEqual(s.is_complete_str(), 'Ran 8 out of 10 sweeps')
+
+        # TODO Test file without stimulus, if possible
+        # TODO Test file with unfinished sweep, if possible
 
     def test_enums(self):
         # Test the logic-free enums
@@ -569,7 +640,7 @@ class HekaTestSuite:
             self, series, label, ns, time_str, tz_str='UTC',
             channel_names=('Imon-1', 'Vmon-1'),
             channel_units=(myokit.units.A, myokit.units.V),
-            da_names=('DA-1', ),
+            da_names=('Stim-1', ),
             da_units=(myokit.units.V, ),
             complete=True,
             equal_length_sweeps=True):
@@ -1282,7 +1353,7 @@ class HekaTestSet1(HekaTestSuite, unittest.TestCase):
             '2026-12-04 11:36:15.890344+00:00',
             channel_names=('Vmon-1', 'Imon-1'),
             channel_units=(myokit.units.V, myokit.units.A),
-            da_names=('DA-1',),
+            da_names=('Stim-1',),
             da_units=(myokit.units.nA,))
 
         # Amplifier states
