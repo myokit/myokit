@@ -296,11 +296,36 @@ class PatchMasterFileTest(unittest.TestCase):
 
         # da() just reroutes to stimulus.reconstruction
         with WarningCollector() as c:
-            ts0, vs0 = s.da(join_sweeps=True)
+            ts0, vs0 = s.da(0, join_sweeps=True)
             ts1, vs1 = s.stimulus().reconstruction(join_sweeps=True)
         self.assertIn('protocol omits these', c.text())
         self.assertArqual(ts0, ts1)
         self.assertArqual(vs0, vs1)
+
+    def test_todo_todo_todo_todo_todo_todo_todo(self):
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        # Write stuff here
+        pass
 
     def test_increments(self):
         # Test the segment increments
@@ -394,6 +419,55 @@ class PatchMasterFileTest(unittest.TestCase):
                 NotImplementedError, 'Unexpected factor != 1',
                 m.values, 4, -6, 2, 2)
         self.assertIn('Untested increment mode', c.text())
+
+    def test_enums(self):
+        # Test the logic-free enums
+
+        F = heka.Filter1Setting
+        self.assertEqual(str(F.BESSEL_100K), 'Bessel 100 kHz')
+        self.assertEqual(str(F.BESSEL_30K), 'Bessel 30 kHz')
+        self.assertEqual(str(F.BESSEL_10K),  'Bessel 10 kHz')
+        self.assertEqual(str(F.HQ_30K),  'HQ 30 kHz')
+
+        self.assertEqual(F.BESSEL_100K.frequency(), 100)
+        self.assertEqual(F.BESSEL_30K.frequency(), 30)
+        self.assertEqual(F.BESSEL_10K.frequency(), 10)
+        self.assertEqual(F.HQ_30K.frequency(), 30)
+
+        F = heka.Filter2Type
+        self.assertEqual(str(F.BESSEL), 'Bessel')
+        self.assertEqual(str(F.BUTTERWORTH), 'Butterworth')
+        self.assertEqual(str(F.BYPASS), 'Bypass')
+
+        C = heka.CSlowRange
+        self.assertEqual(str(C.OFF), 'Off')
+        self.assertEqual(str(C.pF30), '30 pF')
+        self.assertEqual(str(C.pF100), '100 pF')
+        self.assertEqual(str(C.pF1000), '1000 pF')
+
+        # Amplifier mode
+        A = heka.AmplifierMode
+        self.assertEqual(str(A.ANY), 'any')
+        self.assertEqual(str(A.VC), 'voltage clamp')
+        self.assertEqual(str(A.CC), 'current clamp')
+
+        # Segment types
+        S = heka.SegmentClass
+        self.assertEqual(str(S.CONSTANT), 'Constant')
+        self.assertEqual(str(S.RAMP), 'Ramp')
+        self.assertEqual(str(S.CONTINUOUS), 'Continuous')
+        self.assertEqual(str(S.SINE), 'Sine wave')
+        self.assertEqual(str(S.SQUAREWAVE), 'Square wave')
+        self.assertEqual(str(S.CHIRPWAVE), 'Chirp wave')
+
+        # Segment storage
+        S = heka.SegmentStorage
+        self.assertEqual(str(S.STORED), 'Stored')
+        self.assertEqual(str(S.NOT_STORED), 'Not stored')
+        self.assertEqual(
+            str(S.FIRST), 'Not stored, applied only on first sweep')
+        self.assertEqual(
+            str(S.LAST), 'Not stored, applied only on last sweep')
 
 
 class HekaTestSuite:
@@ -864,7 +938,7 @@ class HekaTestSet1(HekaTestSuite, unittest.TestCase):
         # Can't get protocol
         self.assertRaisesRegex(
             NotImplementedError, 'segments that are applied but not stored',
-            series.da_protocol)
+            series.da_protocol, 0)
 
     def test_run2(self):
         # Tests the second series in the file. Changes listed below
@@ -1325,7 +1399,7 @@ class HekaTestSet1(HekaTestSuite, unittest.TestCase):
         self.check_stim_reconstruction(series, 1, stimulus)
 
         # Check protocol against static version
-        p = series.da_protocol()
+        p = series.da_protocol(0)
         self.assertIsInstance(p, myokit.Protocol)
         self.assertEqual(p.code(), P3)
 

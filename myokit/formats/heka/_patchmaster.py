@@ -662,14 +662,20 @@ class Series(TreeNode, myokit.formats.SweepSource):
         self._label = None
         self._time = None
 
+        # Channel names and units (from this series)
         self._channel_names = None
         self._channel_units = None
 
-        # Info from stimulus file
+        # Supported DA channels (from the stimulus)
+        self._da_channels = None
+        self._da_names = None
+        self._da_units = None
+
+        # Info from stimulus
         self._stimulus = None
         self._intended_sweep_count = None
-        self._sweep_starts_s = None  # Intended starts
         self._all_segments_stored = None
+        self._sweep_starts_s = None  # Intended starts
 
         # Info from sweeps
         self._sweep_starts_r = None  # Timed starts
@@ -772,7 +778,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
     def channel(self, channel_id, join_sweeps=False,
                 use_real_start_times=False, ignore_zero_segment=True):
         """
-        Implementation of :meth:`myokit.formats.SweepSource.channel`.
+        Implementation of :meth:`myokit.formats.SweepSource.channel()`.
 
         Sweep starts in the Patchmaster format can be derived from the stimulus
         information (the intended start) or from the logged system time at the
@@ -822,9 +828,25 @@ class Series(TreeNode, myokit.formats.SweepSource):
             return list(self._channel_units)
         return self._channel_units[index]
 
-    def da(self, output_id=None, join_sweeps=False):
-        # Docstring in SweepSource
-        return self._stimulus.reconstruction(output_id, join_sweeps)
+    def da(self, output_id, join_sweeps=False):
+        """
+        Implementation of :meth:`myokit.formats.SweepSource.da()`.
+
+        The argument ``output_id`` should be a string from the list returned by
+        :meth:`da_channels()` or an integer index into that list. This means
+        that if there are no supported DA channels calling e.g.
+        ``da(output_id=0)`` will raise an ``IndexError``.
+
+        Unsupported channels can still be accessed through this series
+        :class:`Stimulus`, which uses PatchMaster's native indexing instead of
+        the ``da_channels`` based access this method provides.
+        """
+        # Get channel object based on _da_names index/names
+        if isinstance(output_id, str):
+            output_id = self._da_names.index(output_id)
+        channel = self._da_channels[output_id]
+
+        return self._stimulus.reconstruction(channel, join_sweeps)
 
     def da_count(self):
         # Docstring in SweepSource
@@ -836,10 +858,14 @@ class Series(TreeNode, myokit.formats.SweepSource):
             return list(self._da_names)
         return self._da_names[index]
 
-    def da_protocol(self, output_id=None, tu='ms', vu='mV', cu='pA',
-                    n_digits=9):
-        # Docstring in SweepSource
-        return self._stimulus.protocol(output_id, tu, vu, cu, n_digits)
+    def da_protocol(self, output_id):
+        # Get channel object based on _da_names index/names
+        if isinstance(output_id, str):
+            channel = self._da_names.index(output_id)
+        channel = self._da_channels[output_id]
+
+        return self._stimulus.protocol(
+            channel, tu='ms', vu='mV', cu='pA', n_digits=9)
 
     def da_units(self, index=None):
         # Docstring in SweepSource
@@ -971,10 +997,10 @@ class Series(TreeNode, myokit.formats.SweepSource):
                 log.cmeta[name]['original_name'] = self._channel_names[c]
                 log.cmeta[name]['unit'] = self._channel_units[c]
             if include_da:
-                # TODO: Allow choosing a stimulus if multiple?
-                log[da_names[0]] = self.da(join_sweeps=True)[1]
-                log.cmeta[name]['original_name'] = self._da_names[0]
-                log.cmeta[name]['unit'] = self._da_units[0]
+                for i, name in enumerate(da_names):
+                    log[name] = self.da(i, join_sweeps=True)[1]
+                    log.cmeta[name]['original_name'] = self._da_names[i]
+                    log.cmeta[name]['unit'] = self._da_units[i]
 
         else:
             # Individual sweeps
@@ -987,13 +1013,13 @@ class Series(TreeNode, myokit.formats.SweepSource):
                     log.cmeta[name]['original_name'] = self._channel_names[j]
                     log.cmeta[name]['unit'] = self._channel_units[j]
             if include_da:
-                # TODO: Allow choosing a stimulus if multiple?
-                _, vs = self.da(join_sweeps=False)
-                for i, v in enumerate(vs):
-                    name = f'{i}.{da_names[0]}'
-                    log[name] = v
-                    log.cmeta[name]['original_name'] = self._da_names[0]
-                    log.cmeta[name]['unit'] = self._da_units[0]
+                for j, name in enumerate(da_names):
+                    _, vs = self.da(j, join_sweeps=False)
+                    for i, sweep in enumerate(self):
+                        name = f'{i}.{name}'
+                        log[name] = vs[i]
+                        log.cmeta[name]['original_name'] = self._da_names[j]
+                        log.cmeta[name]['unit'] = self._da_units[j]
 
         # Add meta data
         log.meta['time'] = self._time.strftime(myokit.DATE_FORMAT)
@@ -1051,10 +1077,14 @@ class Series(TreeNode, myokit.formats.SweepSource):
         log.meta['sampling_interval_ms'] = stimulus.sampling_interval() * 1000
         log.meta['sweep_count'] = stimulus.sweep_count()
         log.meta['n_da_channels'] = len(self._da_channels)
-        for i, channel in enumerate(self._da_channels):
-            log.meta['da_{1 + i}_amplifier_mode'] = str(
-                channel.amplifier_mode())
-            log.meta['da_{1 + i}_protocol'] = stimulus.protocol(i).code()
+        if include_da and self._n_da_channels == 1:
+            c = self._da_channels[0]
+            log.meta['amplifier_mode'] = str(c.amplifier_mode())
+            log.meta['protocol'] = c.stimulus().protocol(i).code()
+        elif include_da:
+            for i, c in enumerate(self._da_channels):
+                log.meta[f'amplifier_mode_{1 + i}'] = str(c.amplifier_mode())
+                log.meta[f'protocol_{1 + i}'] = c.stimulus().protocol(i).code()
 
         # Add completion status
         complete = self.is_complete()
@@ -2421,7 +2451,9 @@ class Stimulus(TreeNode):
 
         If ``channel`` is ``None``, the channel will be automatically selected.
         In this case, a :class:`NoDAChannelError` is raised if no DA channel is
-        found.
+        found. If set, ``channel`` should be an integer index into this
+        Stimulus's channels (using the PatchMasterFile native indexing) or a
+        :class:`StimulusChannel` from this Stimulus.
 
         A ``NotImplementedError`` is raised if unsupported features are used
         in the stimulus, or if the stimulus contains segments that are not
@@ -2436,12 +2468,17 @@ class Stimulus(TreeNode):
         - Constant segments with a zero duration are ignored.
 
         """
+        # Get channel
         if channel is None:
             channel = self._preferred_da_channel
             if channel is None:
                 raise NoDAChannelError()
+        elif isinstance(channel, StimulusChannel):
+            if channel.parent() is not self:
+                raise ValueError('Channel from wrong stimulus')
         else:
             channel = self[channel]
+
         return channel._protocol(
             self._sweep_count, self._sweep_interval, self._dt,
             tu, vu, cu, n_digits)
@@ -2452,8 +2489,9 @@ class Stimulus(TreeNode):
 
         If ``channel`` is ``None``, the channel will be automatically selected.
         In this case, a :class:`NoDAChannelError` is raised if no DA channel is
-        found. If set, it should be an index in the list obtained from
-        :meth:`self._da_channels`.
+        found. If set, ``channel`` should be an integer index into this
+        Stimulus's channels (using the PatchMasterFile native indexing) or a
+        :class:`StimulusChannel` from this Stimulus.
 
         A ``NotImplementedError`` is raised if unsupported features are used
         in the stimulus.
@@ -2463,12 +2501,17 @@ class Stimulus(TreeNode):
         stimulus contains segments which are not stored, these are omitted from
         the reconstruction and a warning is raised.
         """
+        # Get channel
         if channel is None:
             channel = self._preferred_da_channel
             if channel is None:
                 raise NoDAChannelError()
+        elif isinstance(channel, StimulusChannel):
+            if channel.parent() is not self:
+                raise ValueError('Channel from wrong stimulus')
         else:
-            channel = self._da_channels[channel]
+            channel = self[channel]
+
         return channel._reconstruction(
             self._sweep_count, self._sweep_interval, self._dt, join_sweeps)
 
@@ -2945,17 +2988,15 @@ class AmplifierMode(enum.Enum):
     ANY = 0
     VC = 1
     CC = 2
-    IDENSITY = 3
+    # IDENSITY = 3
 
     def __str__(self):
         if self is AmplifierMode.ANY:
             return 'any'
         elif self is AmplifierMode.VC:
             return 'voltage clamp'
-        elif self is AmplifierMode.CC:
-            return 'current clamp'
         else:
-            return 'I density'  # Can't find in manual
+            return 'current clamp'
 
 
 #
@@ -3289,9 +3330,9 @@ class SegmentStorage(enum.Enum):
             return 'Stored'
         elif self is SegmentStorage.NOT_STORED:
             return 'Not stored'
-        elif self is SegmentStorage.FIRST:  # pragma: no cover
+        elif self is SegmentStorage.FIRST:
             return 'Not stored, applied only on first sweep'
-        else:  # pragma: no cover
+        else:
             return 'Not stored, applied only on last sweep'
 
 
