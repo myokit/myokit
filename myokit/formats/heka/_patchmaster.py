@@ -1817,7 +1817,7 @@ class AmplifierState:
         # 2 is the combined bandwidth of Filter 1 and Filter 2.
         handle.seek(i + 239)  # sF2Response = 239; (* BYTE *)
         self._filter2_type = Filter2Type(reader.read1('b'))
-        if self._filter2_type is Filter2Type.BYPASS:
+        if self._filter2_type is Filter2Type.BYPASS:  # pragma: no cover
             self._filter2_freq_solo = 0
         else:
             handle.seek(i + 24)  # sF2Frequency = 24; (* LONGREAL *)
@@ -2018,7 +2018,7 @@ class AmplifierState:
         For more information on Filter 1 and 2, see :class:`Filter1Setting`.
         """
         if self._filter2_type is Filter2Type.BYPASS:
-            return str(self._filter2_type)
+            return str(self._filter2_type)  # pragma: no cover
         fb = round(self._filter2_freq_both, 2)
         fs = round(self._filter2_freq_solo, 2)
         fb = int(fb) if fb == int(fb) else fb
@@ -2401,7 +2401,7 @@ class Stimulus(TreeNode):
                     break
 
     def __str__(self):
-        return f'Stimulus[{self._label}]'
+        return f'Stimulus "{self._label}"'
 
     def ad_channels(self):
         """
@@ -2430,7 +2430,7 @@ class Stimulus(TreeNode):
         determine this from.
         """
         if self._preferred_da_channel is None:
-            raise NoDAChannelError
+            raise NoDAChannelError  # pragma: no cover
         return self._preferred_da_channel.all_segments_stored()
 
     def label(self):
@@ -2463,7 +2463,7 @@ class Stimulus(TreeNode):
         # Get channel
         if channel is None:
             channel = self._preferred_da_channel
-            if channel is None:
+            if channel is None:  # pragma: no cover
                 raise NoDAChannelError()
         elif isinstance(channel, StimulusChannel):
             if channel.parent() is not self:
@@ -2496,7 +2496,7 @@ class Stimulus(TreeNode):
         # Get channel
         if channel is None:
             channel = self._preferred_da_channel
-            if channel is None:
+            if channel is None:  # pragma: no cover
                 raise NoDAChannelError()
         elif isinstance(channel, StimulusChannel):
             if channel.parent() is not self:
@@ -2528,7 +2528,7 @@ class Stimulus(TreeNode):
         By contrast, the sweep interval does not affect the returned values,
         which only measure combined segment durations.
         """
-        if self._preferred_da_channel is None:
+        if self._preferred_da_channel is None:  # pragma: no cover
             raise NoDAChannelError
         return self._preferred_da_channel._sweep_sample_counts(
             self._sweep_count, self._dt, include_unstored=True) * self._dt
@@ -2555,7 +2555,7 @@ class Stimulus(TreeNode):
         A :class:`NoDAChannelError` will be raised if there is no DA channel to
         determine the sample counts from.
         """
-        if self._preferred_da_channel is None:
+        if self._preferred_da_channel is None:  # pragma: no cover
             raise NoDAChannelError
         return self._preferred_da_channel._sweep_sample_counts(
             self._sweep_count, self._dt, include_unstored=False)

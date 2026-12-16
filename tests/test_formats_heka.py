@@ -273,8 +273,8 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertNotEqual(s.channel_names(1), names[1])
         self.assertNotEqual(s.channel_units(1), units[1])
 
-    def test_get_series_da(self):
-        # Test loading DA reconstructions from a Series
+    def test_get_da(self):
+        # Test loading DA reconstructions
         s = self.root[0][0]
 
         # Access to names and units
@@ -304,6 +304,18 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertArqual(vs0, vs2)
         self.assertArqual(ts1, ts2)
         self.assertArqual(vs1, vs2)
+
+        # Reconstruction via stimulus
+        st = s.stimulus()
+        kw = dict(join_sweeps=True)
+        with WarningCollector() as c:
+            self.assertArqual(st.reconstruction(**kw)[1], vs0)
+            self.assertArqual(st.reconstruction(0, **kw)[1], vs0)
+            self.assertArqual(st.reconstruction(st[0], **kw)[1], vs0)
+        self.assertIn('protocol omits these', c.text())
+        self.assertRaisesRegex(
+            ValueError, 'Channel from wrong stimulus',
+            st.reconstruction, self.root[0][1].stimulus()[0])
 
     def test_log(self):
         # Test DataLog generation.
@@ -413,16 +425,27 @@ class PatchMasterFileTest(unittest.TestCase):
         # below)
         s = self.root[0][5]
 
+        # Protocol via series
         p = s.da_protocol(0)
         self.assertIsInstance(p, myokit.Protocol)
         self.assertEqual(s.da_protocol(s.da_names()[0]), p)
         self.assertEqual(s.stimulus().protocol(), p)
+
+        # Protocol via stimulus
+        st = s.stimulus()
+        self.assertEqual(st.protocol(), p)
+        self.assertEqual(st.protocol(0), p)
+        self.assertEqual(st.protocol(st[0]), p)
+        self.assertRaisesRegex(
+            ValueError, 'Channel from wrong stimulus',
+            st.protocol, self.root[0][0].stimulus()[0])
 
     def test_meta_str(self):
         # Tests the meta_str() output against stored references
 
         # 0: No compensations (except cfast)
         # 4: Compensations enabled
+        self.maxDiff = 5000
         for i in (0, 4):
             with self.subTest(series=i):
                 # No compensations
@@ -431,6 +454,26 @@ class PatchMasterFileTest(unittest.TestCase):
                 p = DIR_DATA / 'heka' / f'meta_str_{i}.txt'
                 # with open(p, 'w') as f: f.write(m)
                 self.assertEqual(m, p.read_text())
+
+    def test_sweep(self):
+        # Test less popular sweep methods
+        sw = self.root[0][0][0]
+        self.assertIsInstance(sw.time(), datetime.datetime)
+        self.assertEqual(sw.label(), '')
+        self.assertAlmostEqual(sw.duration(), 0.03, delta=1e-17)
+        self.assertIsInstance(sw[0], heka.Trace)
+
+    def test_trace(self):
+        # Test less popular trace methods
+        tr = self.root[0][0][0][0]
+        self.assertEqual(tr.time_unit(), myokit.units.s)
+
+    def test_stimulus(self):
+        # Test less popular stimulus methods
+        st = self.root[0][0].stimulus()
+        self.assertEqual(str(st), 'Stimulus "unit-test-1"')
+        self.assertEqual(st.ad_channels(), [st[0], st[1]])
+        self.assertEqual(st.da_channels(), [st[0]])
 
     def test_increments(self):
         # Test the segment increments
