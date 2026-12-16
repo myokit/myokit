@@ -1,7 +1,8 @@
 # Axon test files
 
 The original files `abf-v1.abf` and `abf-v2.abf` were recorded by MC in
-Maastricht (both using CHO cells) in 2014 and 2016.
+Maastricht (both using CHO cells) in 2014 and 2016, using a 200B for the v2
+file and a 1D for the v1 file.
 
 The file `abf-protocol.pro` contains no data: this is a protocol-only file.
 
