@@ -630,7 +630,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
     The data in a :class:`Series` can be obtained from its child :class:`Sweep`
     and :class:`Trace` objects, or via the unified
-    :class:`myokit.formats.SweepSource` interface.
+    :class:`SweepSource <myokit.formats.SweepSource>` interface.
 
     An example of native access::
 
@@ -638,23 +638,25 @@ class Series(TreeNode, myokit.formats.SweepSource):
             for trace in sweep:
                 time, data = trace.times(), trace.values()
 
-    An example using the ``SweepSource`` interface::
+    An example using the :class:`SweepSource <myokit.formats.SweepSource>`
+    interface::
 
-        log = trace.log(join_sweeps=False, use_names=False)
+        log = series.log(join_sweeps=False, use_names=False)
         time = log.time()
         data = log['0.0.channel']
 
     Meta data is stored in two places in each series:
 
         1. In the individual :class:`Trace` objects. This is somewhat
-           counter-intuitive as some of these properties (e.g.
-           :meth:Trace.r_pipette()`) were set before a series was
-           acquired and do not change between channels or sweeps.
+           counterintuitive as some of these properties (e.g.
+           :meth:Trace.r_pipette()`) were set before a series was acquired and
+           do not change between channels or sweeps.
         2. In the series' :class:`AmplifierState`, which can be accessed via
            the :meth:`amplifier_state()` method.
 
-    A summary of the meta data can be obtained using the ``SweepSource``
-    method :meth:`meta_str()`.
+    A summary of the meta data can be obtained using the
+    :class:`SweepSource <myokit.formats.SweepSource>` method
+    :meth:`meta_str()`.
     """
     def __init__(self, parent):
         super().__init__(parent)
@@ -943,7 +945,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
     def log(self, join_sweeps=False, use_names=False, include_da=True,
             use_real_start_times=False, ignore_zero_segment=True):
         """
-        See :meth:`myokit.formats.SweepSource.log`.
+        Implementation of :meth:`myokit.formats.SweepSource.log()`.
 
         A D/A reconstruction will be included if ``include_da`` is set to True,
         the stimulus type is supported, and if all segments of the stimulus are

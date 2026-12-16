@@ -302,30 +302,64 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertArqual(ts0, ts1)
         self.assertArqual(vs0, vs1)
 
-    def test_todo_todo_todo_todo_todo_todo_todo(self):
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        # Write stuff here
-        pass
+    def test_log(self):
+        # Test DataLog generation.
+        s = self.root[0][4]
+
+        # Plain version
+        with WarningCollector() as c:
+            log = s.log()
+        self.assertIn('applied but not stored', c.text())
+        self.assertEqual(len(log), 7)
+        self.assertIn('time', log)
+        self.assertIn('0.0.channel', log)
+        self.assertIn('0.1.channel', log)
+        self.assertIn('1.0.channel', log)
+        self.assertIn('1.1.channel', log)
+        self.assertIn('2.0.channel', log)
+        self.assertIn('2.1.channel', log)
+        with WarningCollector() as c:
+            self.assertArqual(log.time(), s[0][0].times())
+            self.assertArqual(log['channel', 0, 0], s[0][0].values())
+            self.assertArqual(log['channel', 0, 1], s[0][1].values())
+            self.assertArqual(log['channel', 1, 0], s[1][0].values())
+            self.assertArqual(log['channel', 1, 1], s[1][1].values())
+            self.assertArqual(log['channel', 2, 0], s[2][0].values())
+            self.assertArqual(log['channel', 2, 1], s[2][1].values())
+        self.assertIn('applied but not stored', c.text())
+
+        # Native names
+        with WarningCollector() as c:
+            log = s.log(use_names=True)
+            self.assertEqual(len(log), 7)
+            self.assertArqual(log.time(), s[0][0].times())
+            self.assertArqual(log['Imon-1', 0], s[0][0].values())
+            self.assertArqual(log['Vmon-1', 0], s[0][1].values())
+            self.assertArqual(log['Imon-1', 1], s[1][0].values())
+            self.assertArqual(log['Vmon-1', 1], s[1][1].values())
+            self.assertArqual(log['Imon-1', 2], s[2][0].values())
+            self.assertArqual(log['Vmon-1', 2], s[2][1].values())
+        self.assertIn('applied but not stored', c.text())
+
+        # Joined sweeps
+        with WarningCollector() as c:
+            log = s.log(join_sweeps=True)
+            ti, i = s.channel(0, join_sweeps=True)
+            tv, v = s.channel(1, join_sweeps=True)
+        self.assertArqual(log.time(), ti)
+        self.assertArqual(log.time(), tv)
+        self.assertArqual(log['channel', 0], i)
+        self.assertArqual(log['channel', 1], v)
+
+        # Real start times - joined sweeps are needed to see the effect
+        with WarningCollector() as c:
+            log = s.log(join_sweeps=True, use_real_start_times=True)
+            ti, i = s.channel(0, join_sweeps=True, use_real_start_times=True)
+            tv, v = s.channel(1, join_sweeps=True, use_real_start_times=True)
+        self.assertArqual(log.time(), ti)
+        self.assertArqual(log.time(), tv)
+        self.assertArqual(log['channel', 0], i)
+        self.assertArqual(log['channel', 1], v)
 
     def test_increments(self):
         # Test the segment increments
