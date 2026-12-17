@@ -5,6 +5,7 @@ This page lists the main changes made to Myokit in each release.
 ## Unreleased
 - Added
 - Changed
+  - [#1274](https://github.com/myokit/myokit/pull/1274) Unit tests were added for `myokit.formats.heka.PatchMasterFile`. Several fixes were made and parts of the interface were changed. A full list of changes is available in the linked PR.
 - Deprecated
 - Removed
 - Fixed
