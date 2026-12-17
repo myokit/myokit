@@ -664,6 +664,15 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertEqual(
             str(S.LAST), 'Not stored, applied only on last sweep')
 
+    def test_importer_interface(self):
+        # Tests the HEKA importer
+
+        i = myokit.formats.importer('heka')
+        self.assertFalse(i.supports_model())
+        self.assertTrue(i.supports_protocol())
+        p = i.protocol(self.path, 'E-261', 5)
+        self.assertEqual(p, self.root[0][5].da_protocol(0))
+
 
 class HekaTestSuite:
     """
