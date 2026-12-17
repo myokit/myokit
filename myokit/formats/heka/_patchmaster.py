@@ -16,14 +16,11 @@
 #    or 'b': https://docs.python.org/3/library/struct.html#format-characters
 #    However, for most fields unsigned would have been more sensible, so maybe
 #    it's that?
-#  - Stimulus support is minimal: even with the manual it's not very clear what
-#    all the increment/decrement types should do. E.g. no examples with odd
-#    numbers of steps are given; the manual mentions two types of log
-#    interpretation but there is no obvious field to select one; a "toggle"
-#    mode is mentioned in the manual but again is not easy to find in the file.
 #  - Series resistance prediction percentage is not stored separately in the
 #    Patchmaster file. In addition, the value stored seems to be either
 #    percentage compensation or prediction, without much consistency.
+#  - There are several protocol options, mostly aimed at spectoscropy, which
+#    are not supported (sine, square, and chirp wave)
 #
 # This file is part of Myokit.
 # See https://github.com/myokit/myokit for copyright, sharing, and licensing.
@@ -89,7 +86,6 @@ class PatchMasterFile:
 
     Series, sweeps, and traces are accessed with integers::
 
-
         with PatchMasterFile('my-file.dat') as f:
             group = f.group('Experiment X')
             series = group[0]
@@ -122,10 +118,8 @@ class PatchMasterFile:
 
     """
     def __init__(self, path=None, *, filepath=None):
-        warnings.warn(
-            'PatchMaster file reading is new: There are no unit tests yet.')
 
-        # Deprecated since 2026-10-30
+        # Arg "filepath" is deprecated since 2026-10-30
         # When removing, remove =None too, as path can no longer be None.
         if filepath is not None:
             if path is None:
@@ -148,13 +142,13 @@ class PatchMasterFile:
 
         # Check that this is a "bundle" file.
         sig = f.read(8).decode(_ENC)
-        if sig[:4] == 'DATA ':
-            raise NotImplementedError(
-                'Older version not supported.')
-        elif sig[:4] == 'DAT1':
-            raise NotImplementedError(
-                'Only bundle files are supported.')
-        elif sig[:4] != 'DAT2':
+        if sig[:4] != 'DAT2':  # pragma: no cover
+            if sig[:4] == 'DATA ':
+                raise NotImplementedError(
+                    'Older version not supported.')
+            elif sig[:4] == 'DAT1':
+                raise NotImplementedError(
+                    'Only bundle files are supported.')
             raise NotImplementedError(
                 'Older version or not recognized as HEKA PatchMaster'
                 ' format.')
@@ -165,13 +159,12 @@ class PatchMasterFile:
         self._version = f.read(32).decode(_ENC)
         try:
             self._version = self._version[:self._version.index('\x00')]
-        except ValueError:
+        except ValueError:  # pragma: no cover
             pass
 
-        if not (self._version.startswith('v2x90.2')
-                or self._version.startswith('v2x73')):
+        if not self._version.startswith('v2x'):  # pragma: no cover
             warnings.warn(
-                'Untested PatchMaster format version {self._version}.')
+                f'Untested PatchMaster format version {self._version}.')
 
         # Endianness
         f.seek(52)
@@ -184,7 +177,7 @@ class PatchMasterFile:
 
         # Number of valid bundle items
         # Note: Unsigned would make more sense?
-        n_items = r.read('i')[0]  # noqa
+        n_items = r.read('i')[0]    # noqa: F841
 
         # Skip endianness and "reserved" bits
         f.seek(12, 1)  # 1 = offset from current position
@@ -213,10 +206,10 @@ class PatchMasterFile:
 
             try:
                 item = self._items.get(ext)
-            except KeyError:        # pragma: no-cover
+            except KeyError:        # pragma: no cover
                 raise NotImplementedError(
                     f'Unsupported bundle item: {ext}')
-            if item is not None:    # pragma: no-cover
+            if item is not None:    # pragma: no cover
                 raise ValueError(
                     'Invalid or unsupported file. Bundle item appears more'
                     f' than once: {ext}')
@@ -252,6 +245,9 @@ class PatchMasterFile:
     def __len__(self):
         return len(self._pulsed_tree)
 
+    def __getitem__(self, subscript):
+        return self._pulsed_tree.__getitem__(subscript)
+
     def amplifier_tree(self):
         """
         Returns this file's amplifier tree (an :class:`AmplifierFile` object),
@@ -284,11 +280,27 @@ class PatchMasterFile:
         """ Returns the path to this PatchMaster file, as a string. """
         return str(self._path)
 
+    def pulsed_tree(self):
+        """
+        Returns this file's "pulsed file" tree (a :class:`PulsedFile` object).
+
+        Instead of using this method, its children can be accessed directly by
+        iterating over this :class:`PatchMasterFile` instead.
+        """
+        return self._pulsed_tree
+
     def stimulus_tree(self):
         """
         Returns this file's stimulus tree (a :class:`StimulusFile` object).
         """
         return self._stimulus_tree
+
+    def time(self):
+        """
+        Returns the time this file was last opened for modification, as a
+        ``datetime``.
+        """
+        return self._time
 
     def version(self):
         """ Returns this file's version number (as a string). """
@@ -328,7 +340,7 @@ class EndianAwareReader:
         b = b.decode(_ENC)
         try:
             return b[:b.index('\x00')]
-        except ValueError:
+        except ValueError:  # pragma: no cover
             return b
 
     def time(self):
@@ -396,22 +408,19 @@ class TreeNode:
         """
         # Get endianness
         m = handle.read(4).decode(_ENC)
-        if m == 'Tree':
+        if m == 'Tree':  # pragma: no cover
             is_little_endian = False
         elif m == 'eerT':
             is_little_endian = True
-        else:
-            raise ValueError(   # pragma: no-cover
+        else:  # pragma: no cover
+            raise ValueError(
                 'Invalid or unsupported file: Unable to read tree.')
         reader = EndianAwareReader(handle, is_little_endian)
 
         # Number of levels in this tree
         n = reader.read1('i')
         sizes = reader.read(n * 'i')
-        if n != len(levels):
-            raise ValueError(
-                'Unexpected number of levels found in tree: expected'
-                f' {len(levels)}, found {n}.')
+        assert n == len(levels), 'Unexpected number of levels in tree'
 
         # Go!
         return TreeNode._read(pfile, handle, reader, levels, sizes)
@@ -508,12 +517,6 @@ class PulsedFile(TreeNode):
         start = handle.tell()
         handle.seek(start + 8)
         self._version = reader.str(32)
-        handle.seek(start + 520)
-        self._time = reader.time()
-
-    def time(self):
-        """ Returns the time this file was created as a ``datetime``. """
-        return self._time
 
     def version(self):
         """
@@ -548,9 +551,9 @@ class Group(TreeNode):
 
     def _read_properties(self, handle, reader):
         # See TreeNode._read_properties
-        mark = reader.read1('i')  # noqa
+        mark = reader.read1('i')    # noqa: F841
         self._label = reader.str(32)
-        text = reader.str(80)  # noqa
+        text = reader.str(80)       # noqa: F841
         self._number = reader.read1('i')
 
     def __str__(self):
@@ -580,12 +583,16 @@ class Group(TreeNode):
         for n=0, the second for n=1, etc.).
         """
         i = 0
-        for series in (self.complete_series() if complete_only else self):
+        for series in self:
             if series.label() == label:
                 if i == n:
+                    if complete_only and not series.is_complete():
+                        raise KeyError(
+                            'Unable to find the requested series: A series was'
+                            ' found but is not complete.')
                     return series
                 i += 1
-        raise ValueError('Unable to find the requested series.')
+        raise KeyError('Unable to find the requested series.')
 
 
 #
@@ -623,7 +630,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
     The data in a :class:`Series` can be obtained from its child :class:`Sweep`
     and :class:`Trace` objects, or via the unified
-    :class:`myokit.formats.SweepSource` interface.
+    :class:`SweepSource <myokit.formats.SweepSource>` interface.
 
     An example of native access::
 
@@ -631,24 +638,25 @@ class Series(TreeNode, myokit.formats.SweepSource):
             for trace in sweep:
                 time, data = trace.times(), trace.values()
 
-    An example using the ``SweepSource`` interface::
+    An example using the :class:`SweepSource <myokit.formats.SweepSource>`
+    interface::
 
-        log = trace.log(join_sweeps=False, use_names=False)
+        log = series.log(join_sweeps=False, use_names=False)
         time = log.time()
         data = log['0.0.channel']
 
     Meta data is stored in two places in each series:
 
         1. In the individual :class:`Trace` objects. This is somewhat
-           counter-intuitive as some of these properties (e.g.
-           :meth:Trace.r_pipette()`) were set before a series was
-           acquired and do not change between channels or sweeps.
+           counterintuitive as some of these properties (e.g.
+           :meth:Trace.r_pipette()`) were set before a series was acquired and
+           do not change between channels or sweeps.
         2. In the series' :class:`AmplifierState`, which can be accessed via
            the :meth:`amplifier_state()` method.
 
-    A summary of the meta data can be obtained using the ``SweepSource``
-    method :meth:`meta_str()`.
-
+    A summary of the meta data can be obtained using the
+    :class:`SweepSource <myokit.formats.SweepSource>` method
+    :meth:`meta_str()`.
     """
     def __init__(self, parent):
         super().__init__(parent)
@@ -656,18 +664,23 @@ class Series(TreeNode, myokit.formats.SweepSource):
         self._label = None
         self._time = None
 
+        # Channel names and units (from this series)
         self._channel_names = None
         self._channel_units = None
 
-        # Info from stimulus file
+        # Supported DA channels (from the stimulus)
+        self._da_channels = None
+        self._da_names = None
+        self._da_units = None
+
+        # Info from stimulus
         self._stimulus = None
         self._intended_sweep_count = None
-        self._sweep_interval = None
-        self._sweep_durations = None
-        self._sweep_starts_s = None
+        self._all_segments_stored = None
+        self._sweep_starts_s = None  # Intended starts
 
         # Info from sweeps
-        self._sweep_starts_r = None
+        self._sweep_starts_r = None  # Timed starts
 
         # Info from amplifier
         self._amplifier_state = None      # Local amplifier state
@@ -690,8 +703,8 @@ class Series(TreeNode, myokit.formats.SweepSource):
         if offset == 472:
             handle.seek(i + 472)    # SeAmplifierState = 472; (* Size = 400 *)
             self._amplifier_state = AmplifierState(handle, reader)
-        elif offset != 0:
-            warnings.warn(
+        elif offset != 0:  # pragma: no cover
+            raise NotImplementedError(
                 'Unexpected amplifier state offset: expecting 472 (information'
                 ' stored with Series) or 0 (information stored in .amp file).')
 
@@ -705,8 +718,8 @@ class Series(TreeNode, myokit.formats.SweepSource):
     def _read_finalize(self):
         # See TreeNode._read_finalize
 
-        # Recorded channels
-        if len(self) == 0 or len(self[0]) == 0:
+        # Recorded channels - read from Trace, not from Stimulus
+        if len(self) == 0 or len(self[0]) == 0:  # pragma: no cover
             self._channel_names = []
             self._channel_units = []
         else:
@@ -718,21 +731,19 @@ class Series(TreeNode, myokit.formats.SweepSource):
             self._stimulus = tree[self[0]._stimulus_id]
             self._intended_sweep_count = self._stimulus.sweep_count()
 
-            # Get sweep interval (delay between sweeps)
-            self._sweep_interval = self._stimulus.sweep_interval()
-
-            # Get intended sweep durations
-            self._sweep_durations = self._stimulus.sweep_durations()
-
             # Derive sweep starts from stimulus info
-            self._sweep_starts_s = np.zeros(self._sweep_durations.shape)
-            self._sweep_starts_s[1:] = (
-                np.cumsum(self._sweep_durations[:-1]) + self._sweep_interval)
+            self._sweep_starts_s = self._stimulus.sweep_starts()
 
             # Get sweep starts based on time
             t0 = self[0].time()
             self._sweep_starts_r = [
                 (s.time() - t0).total_seconds() for s in self]
+
+        # (Supported) DA channels - read from Stimulus
+        self._da_channels = self._stimulus.da_channels(supported_only=True)
+        self._da_names = [
+            f'Stim-{1 + i}' for i in range(len(self._da_channels))]
+        self._da_units = [c.unit() for c in self._da_channels]
 
         # Amplifier states (if stored in .amp file)
         if self._amplifier_state_id >= 0:
@@ -740,14 +751,8 @@ class Series(TreeNode, myokit.formats.SweepSource):
             self._amplifier_states = [
                 r.amplifier_state() for r in tree[self._amplifier_state_id]]
 
-        # Either 0 or 1 supported D/A output
-        c = self._stimulus.supported_channel()
-        if c is None:
-            self._da_names = []
-            self._da_units = []
-        else:
-            self._da_names = ['Stim-DA']
-            self._da_units = [c.unit()]
+        # Times are only accurate if all segments are stored
+        self._all_segments_stored = self._stimulus.all_segments_stored()
 
     def __str__(self):
         if len(self) == self._intended_sweep_count:
@@ -776,7 +781,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
     def channel(self, channel_id, join_sweeps=False,
                 use_real_start_times=False, ignore_zero_segment=True):
         """
-        Implementation of :meth:`myokit.formats.SweepSource.channel`.
+        Implementation of :meth:`myokit.formats.SweepSource.channel()`.
 
         Sweep starts in the Patchmaster format can be derived from the stimulus
         information (the intended start) or from the logged system time at the
@@ -799,7 +804,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
         # Get sweep starts
         offsets = self._sweep_starts_s
         if use_real_start_times:
-            offset = self._sweep_starts_r
+            offsets = self._sweep_starts_r
 
         # Gather data and return
         time, data = [], []
@@ -826,20 +831,25 @@ class Series(TreeNode, myokit.formats.SweepSource):
             return list(self._channel_units)
         return self._channel_units[index]
 
-    def _da_id(self, output_id=None):
-        """ Checks an output_id is OK - just to conform to the interface. """
-        if output_id is None:
-            output_id = 0
+    def da(self, output_id, join_sweeps=False):
+        """
+        Implementation of :meth:`myokit.formats.SweepSource.da()`.
 
+        The argument ``output_id`` should be a string from the list returned by
+        :meth:`da_channels()` or an integer index into that list. This means
+        that if there are no supported DA channels calling e.g.
+        ``da(output_id=0)`` will raise an ``IndexError``.
+
+        Unsupported channels can still be accessed through this series
+        :class:`Stimulus`, which uses PatchMaster's native indexing instead of
+        the ``da_channels`` based access this method provides.
+        """
+        # Get channel object based on _da_names index/names
         if isinstance(output_id, str):
             output_id = self._da_names.index(output_id)
-        else:
-            self._da_names[output_id]  # IndexError/TypeError to user
+        channel = self._da_channels[output_id]
 
-    def da(self, output_id=None, join_sweeps=False):
-        # Docstring in SweepSource
-        self._da_id(output_id)
-        return self._stimulus.reconstruction(join_sweeps)
+        return self._stimulus.reconstruction(channel, join_sweeps)
 
     def da_count(self):
         # Docstring in SweepSource
@@ -851,11 +861,14 @@ class Series(TreeNode, myokit.formats.SweepSource):
             return list(self._da_names)
         return self._da_names[index]
 
-    def da_protocol(self, output_id=None, tu='ms', vu='mV', cu='pA',
-                    n_digits=9):
-        # Docstring in SweepSource
-        self._da_id(output_id)
-        return self._stimulus.protocol(tu='ms', vu='mV', cu='pA', n_digits=9)
+    def da_protocol(self, output_id):
+        # Get channel object based on _da_names index/names
+        if isinstance(output_id, str):
+            output_id = self._da_names.index(output_id)
+        channel = self._da_channels[output_id]
+
+        return self._stimulus.protocol(
+            channel, tu='ms', vu='mV', cu='pA', n_digits=9)
 
     def da_units(self, index=None):
         # Docstring in SweepSource
@@ -864,8 +877,18 @@ class Series(TreeNode, myokit.formats.SweepSource):
         return self._da_units[index]
 
     def equal_length_sweeps(self):
-        # Docstring in SweepSource
+        """
+        Returns ``True`` if all of this series' recorded sweeps contain the
+        same number of data points.
 
+        This method is based on the number of data points returned by
+        :meth:`channel()`. As a result, it will return ``True`` if there are
+        equal numbers of data points logged, even if there are unstored
+        segments in the used :class:`Stimulus` that cause the true applied
+        sweeps to have had different durations.
+
+        See meth:`myokit.formats.SweepSource.equal_length_sweeps()`.
+        """
         # Get length of any trace
         n = 0
         for sweep in self:
@@ -873,7 +896,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
                 if len(trace):
                     n = len(trace)
                     break
-        if n == 0:
+        if n == 0:  # pragma: no cover
             return True
 
         # Check all traces
@@ -886,27 +909,46 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
     def is_complete(self):
         """
-        Returns ``False`` if this series was aborted before the recording was
-        completed.
+        Checks whether this series was run to completion, returning ``True``,
+        ``False`` or ``None`` if unknown.
 
-        The full check can only be run if this channel's Stimulus can be
-        analyzed to determine the intended number of samples in each sweep. If
-        the stimulus contains unsupported features, this part of the check will
-        not be run.
+        The check is performed by comparing the number of recorded sweeps with
+        the number of expected sweeps, and the number of samples per sweep with
+        the number expected.
+
+        If the stimulus does not contain a DA channel, ``None`` is returned.
+        This is an experimental feature.
         """
         if len(self) != self._intended_sweep_count:
             return False
 
         try:
-            n_samples = self._stimulus.sweep_samples()
+            n_samples = self._stimulus.sweep_sample_counts()
+        except NoDAChannelError:  # pragma: no cover
+            # TODO Can this happen?
+            return None
             for sweep, expected in zip(self, n_samples):
                 for ch in sweep:
                     if len(ch) != expected:
+                        # TODO Can this happen?
+                        # 2026-12-15: I think so, there is a "Save after Break"
+                        # option in the manual that determines what happens to
+                        # the sweep when break is pressed, with what looks like
+                        # the default option of throwing out the data.
                         return False
-        except NoSupportedDAChannelError:
-            return True
 
         return True
+
+    def is_complete_str(self):
+        """ Returns a string based on :meth:`is_complete()`. """
+        complete = self.is_complete()
+        if complete is None:  # pragma: no cover
+            return 'Unknown'
+        if complete:
+            return 'All sweeps ran and completed'
+        if self._intended_sweep_count == len(self):  # pragma: no cover
+            return 'Final sweep incomplete'
+        return f'Ran {len(self)} out of {self._intended_sweep_count} sweeps'
 
     def label(self):
         """ Returns this series's label. """
@@ -915,10 +957,11 @@ class Series(TreeNode, myokit.formats.SweepSource):
     def log(self, join_sweeps=False, use_names=False, include_da=True,
             use_real_start_times=False, ignore_zero_segment=True):
         """
-        See :meth:`myokit.formats.SweepSource.log`.
+        Implementation of :meth:`myokit.formats.SweepSource.log()`.
 
-        A D/A reconstruction will only be included if the stimulus type is
-        supported, and if all segments are stored.
+        A D/A reconstruction will be included if ``include_da`` is set to
+        ``True`` and the stimulus type is supported. If all segments of the
+        stimulus are stored a protocol will also be added to the log meta data.
 
         Sweep starts in the Patchmaster format can be derived from the stimulus
         information (the intended start) or from the logged system time at the
@@ -931,7 +974,6 @@ class Series(TreeNode, myokit.formats.SweepSource):
         not perform this zeroing, but this can be applied by setting
         ``ignore_zero_segment`` to ``False``.
         """
-
         # Create log
         log = myokit.DataLog()
         ns = len(self)
@@ -945,10 +987,10 @@ class Series(TreeNode, myokit.formats.SweepSource):
             channel_names = [f'{i}.channel' for i in range(len(channel_names))]
             da_names = [f'{i}.da' for i in range(len(da_names))]
 
-        # Don't include D/A if it has a different length than the data
-        if include_da and len(da_names) > 0:  # This means it's supported
-            if not self._stimulus.all_segments_stored():
-                include_da = False
+        # Don't include DA if...
+        if include_da and len(self._da_channels) == 0:
+            # No supported channels available
+            include_da = False
 
         # Populate log
         log.set_time_key('time')
@@ -964,10 +1006,11 @@ class Series(TreeNode, myokit.formats.SweepSource):
                     [sweep[c].values(ignore_zero_segment) for sweep in self])
                 log.cmeta[name]['original_name'] = self._channel_names[c]
                 log.cmeta[name]['unit'] = self._channel_units[c]
-            if include_da and len(da_names) == 1:
-                log[da_names[0]] = self.da(join_sweeps=True)[1]
-                log.cmeta[name]['original_name'] = self._da_names[0]
-                log.cmeta[name]['unit'] = self._da_units[0]
+            if include_da:
+                for i, name in enumerate(da_names):
+                    log[name] = self.da(i, join_sweeps=True)[1]
+                    log.cmeta[name]['original_name'] = self._da_names[i]
+                    log.cmeta[name]['unit'] = self._da_units[i]
 
         else:
             # Individual sweeps
@@ -979,13 +1022,14 @@ class Series(TreeNode, myokit.formats.SweepSource):
                     log[name] = sweep[j].values(ignore_zero_segment)
                     log.cmeta[name]['original_name'] = self._channel_names[j]
                     log.cmeta[name]['unit'] = self._channel_units[j]
-            if include_da and len(da_names) == 1:
-                _, vs = self.da(join_sweeps=False)
-                for i, v in enumerate(vs):
-                    name = f'{i}.{da_names[0]}'
-                    log[name] = v
-                    log.cmeta[name]['original_name'] = self._da_names[0]
-                    log.cmeta[name]['unit'] = self._da_units[0]
+            if include_da:
+                for j, da_name in enumerate(da_names):
+                    _, vs = self.da(j, join_sweeps=False)
+                    for i, sweep in enumerate(self):
+                        name = f'{i}.{da_name}'
+                        log[name] = vs[i]
+                        log.cmeta[name]['original_name'] = self._da_names[j]
+                        log.cmeta[name]['unit'] = self._da_units[j]
 
         # Add meta data
         log.meta['time'] = self._time.strftime(myokit.DATE_FORMAT)
@@ -1013,7 +1057,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
                 log.meta[f'{pre}c_fast_amp1_pF'] = cf[0]
                 log.meta[f'{pre}c_fast_amp2_pF'] = cf[1]
                 log.meta[f'{pre}c_fast_tau2_us'] = cf[2]
-            else:
+            else:  # pragma: no cover
                 log.meta[f'{pre}c_fast_compensation_enabled'] = 'false'
             log.meta[f'{pre}c_slow_pF'] = a.c_slow()
             if a.c_slow_enabled():
@@ -1038,25 +1082,26 @@ class Series(TreeNode, myokit.formats.SweepSource):
             log.meta[f'{pre}current_clamp_stimulus_gain'] = \
                 a.current_clamp_stimulus_gain()
 
-        # Add protocol to meta data
+        # Add protocol information to meta data
         stimulus = self.stimulus()
         log.meta['sampling_interval_ms'] = stimulus.sampling_interval() * 1000
         log.meta['sweep_count'] = stimulus.sweep_count()
-        stimulus_channel = stimulus.supported_channel()
-        if stimulus_channel is not None:
-            log.meta['amplifier_mode'] = str(stimulus_channel.amplifier_mode())
-            log.meta['protocol'] = stimulus.protocol().code()
+        if include_da:
+            log.meta['n_da_channels'] = len(self._da_channels)
+            if self._stimulus.all_segments_stored():
+                if len(self._da_channels) == 1:
+                    c = self._da_channels[0]
+                    log.meta['amplifier_mode'] = str(c.amplifier_mode())
+                    log.meta['protocol'] = c.parent().protocol(c).code()
+                else:  # pragma: no cover
+                    for i, c in enumerate(self._da_channels):
+                        log.meta[f'amplifier_mode_{1 + i}'] = \
+                            str(c.amplifier_mode())
+                        log.meta[f'protocol_{1 + i}'] = \
+                            c.parent().protocol(c).code()
 
         # Add completion status
-        if stimulus_channel is None:
-            c = 'Unknown'
-        elif self.is_complete():
-            c = 'All sweeps ran and completed'
-        elif self._intended_sweep_count == len(self):
-            c = 'Final sweep incomplete'
-        else:
-            c = f'Ran {len(self)} out of {self._intended_sweep_count} sweeps'
-        log.meta['completed'] = c
+        log.meta['completed'] = self.is_complete_str()
 
         return log
 
@@ -1070,21 +1115,8 @@ class Series(TreeNode, myokit.formats.SweepSource):
         out.append(f'     {self._pmfile.path()}')
         out.append(f'     version {self._pmfile.version()}')
         out.append(f'Recorded on {self._time}')
-        out.append(f'{len(self)} sweeps,'
-                   f' {len(self._channel_names)} channels')
-
-        # Completion status
-        c = self._stimulus.supported_channel()
-        if c is None:
-            out.append('Unable to determine if recording was completed.')
-        else:
-            if self.is_complete():
-                out.append('Complete recording: all sweeps ran and completed.')
-            elif self._intended_sweep_count == len(self):
-                out.append('Incomplete recording: final sweep not completed.')
-            else:
-                out.append(f'Incomplete recording: {len(self)} out of'
-                           f' {self._intended_sweep_count} ran.')
+        out.append(f'{len(self)} sweeps, {len(self._channel_names)} channels')
+        out.append(self.is_complete_str())
 
         # Info from amplifier state
         a = self.amplifier_state()
@@ -1097,7 +1129,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
             out.append(f'  Stimulus filter: {a.stimulus_filter_str()}')
             # Voltage info
             out.append(f'  Holding potential: {a.v_hold()} mV')
-            if a.ljp():
+            if a.ljp():  # pragma: no cover
                 out.append(f'  LJP correction: {round(a.ljp(), 4)} mV')
             else:
                 out.append('  LJP correction: no correction')
@@ -1108,7 +1140,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
                 cf = a.c_fast_detailed()
                 out.append(f'  C fast (amp1, amp2, tau2): {cf[0]} pF, {cf[1]}'
                            f' pF, {cf[2]} us')
-            else:
+            else:  # pragma: no cover
                 out.append('  C fast compensation: not enabled')
             # C slow
             if a.c_slow_enabled():
@@ -1135,6 +1167,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
         if len(self) and len(self[0]):
             t = self[0][0]
             out.append('Information from first trace:')
+            out.append(f'  Sample count: {t.sample_count()}')
             out.append(f'  Pipette resistance: {t.r_pipette()} MOhm')
             out.append(f'  Seal resistance: {t.r_seal()} MOhm')
             out.append(f'  Series resistance: {t.r_series()} MOhm')
@@ -1169,8 +1202,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
                 z = ch.zero_segment() or '0 (disabled)'
                 out.append(f'  Zero segment: {z}')
                 for j, seg in enumerate(ch):
-                    out.append(f'   Segment {j}, {seg.storage()}')
-                    out.append(f'    {seg.segment_class()}, {seg}')
+                    out.append(f'   {j}: {seg}')
 
         return '\n'.join(out)
 
@@ -1183,7 +1215,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
         return len(self)
 
     def time(self):
-        """ Returns the time this series was created as a ``datetime``. """
+        """ Returns the time this series was recorded as a ``datetime``. """
         return self._time
 
     def time_unit(self):
@@ -1193,27 +1225,27 @@ class Series(TreeNode, myokit.formats.SweepSource):
 
 #
 # From PulsedFile_v9.txt
-# (* SweepRecord       = RECORD *)
-# SwMark               =   0; (* INT32 *)
-# SwLabel              =   4; (* String32Type *)
-# SwAuxDataFileOffset  =  36; (* INT32 *)
-# SwStimCount          =  40; (* INT32 *)
-# SwSweepCount         =  44; (* INT32 *)
-# SwTime               =  48; (* LONGREAL *)
-# SwTimer              =  56; (* LONGREAL *)
-# SwSwUserParams       =  64; (* ARRAY[0..3] OF LONGREAL *)
-# SwTemperature        =  96; (* LONGREAL *)    From an external device
-# SwOldIntSol          = 104; (* INT32 *)
-# SwOldExtSol          = 108; (* INT32 *)
-# SwDigitalIn          = 112; (* SET16 *)
-# SwSweepKind          = 114; (* SET16 *)
-# SwDigitalOut         = 116; (* SET16 *)
+# (* SweepRecord      = RECORD *)
+# SwMark              =   0; (* INT32 *)
+# SwLabel             =   4; (* String32Type *)
+# SwAuxDataFileOffset =  36; (* INT32 *)
+# SwStimCount         =  40; (* INT32 *)
+# SwSweepCount        =  44; (* INT32 *)
+# SwTime              =  48; (* LONGREAL *)
+# SwTimer             =  56; (* LONGREAL *)
+# SwSwUserParams      =  64; (* ARRAY[0..3] OF LONGREAL *)
+# SwTemperature       =  96; (* LONGREAL *)    From an external device
+# SwOldIntSol         = 104; (* INT32 *)
+# SwOldExtSol         = 108; (* INT32 *)
+# SwDigitalIn         = 112; (* SET16 *)
+# SwSweepKind         = 114; (* SET16 *)
+# SwDigitalOut        = 116; (* SET16 *)
 #   SwFiller1         = 118; (* INT16 *)
-# SwSwMarkers          = 120; (* ARRAY[0..3] OF LONGREAL, see SwMarkersNo *)
+# SwSwMarkers         = 120; (* ARRAY[0..3] OF LONGREAL, see SwMarkersNo *)
 #   SwFiller2         = 152; (* INT32 *)
-# SwCRC                = 156; (* CARD32 *)
-# SwSwHolding          = 160; (* ARRAY[0..15] OF LONGREAL, see SwHoldingNo *)
-# SweepRecSize         = 288;      (* = 36 * 8 *)
+# SwCRC               = 156; (* CARD32 *)
+# SwSwHolding         = 160; (* ARRAY[0..15] OF LONGREAL, see SwHoldingNo *)
+# SweepRecSize        = 288;      (* = 36 * 8 *)
 #
 # See also manual 14.1.4 Sweep
 #
@@ -1243,9 +1275,10 @@ class Sweep(TreeNode):
 
     def duration(self):
         """
-        Returns the maximum :meth:`duration()` of all this sweep's channels.
+        Returns the maximum :meth:`Trace.duration` for all this sweep's traces
+        (channels).
         """
-        return max(channel.duration() for channel in self)
+        return max(trace.duration() for trace in self)
 
     def label(self):
         """ Returns this sweep's string label. """
@@ -1334,7 +1367,7 @@ class Trace(TreeNode):
     Data can be accessed via :meth:`values`. Before calling this method, only
     meta data will be read from disk.
 
-    The number of data points can be accessed with :meth:`count_samples()` or
+    The number of data points can be accessed with :meth:`sample_count()` or
     ``len(trace)`` (this does not require reading anything from disk).
     """
     def __init__(self, parent):
@@ -1381,7 +1414,7 @@ class Trace(TreeNode):
         # Raw data
         handle.seek(i + 40)     # TrData
         self._data_pos = reader.read1('i')
-        self._n = reader.read1('i')
+        self._n = reader.read1('i')  # TrDataPoints
         handle.seek(i + 70)     # TrDataFormat
         dtype = int(reader.read1('b'))
         self._data_type = _data_types[dtype]
@@ -1398,6 +1431,10 @@ class Trace(TreeNode):
         # Note: There is a boolean field TrUseXStart, but scripts online all
         # seem to be ignoring this and the HEKA demo data sets non-zero
         # TrXStart without ever setting TrUseXStart to true.
+        # Note: TrTimeOffset and TrXStart are tiny, and do not include sweep
+        # durations or the sweep interval, see .times() below. This can be
+        # verified by looking at Time Offset and X-Start in the Trace Items
+        # parameter window.
         handle.seek(i + 80)     # TrTimeOffset
         self._t0 = reader.read1('d')
         handle.seek(i + 104)    # TrXInterval
@@ -1430,10 +1467,6 @@ class Trace(TreeNode):
     def __len__(self):
         return self._n
 
-    def count_samples(self):
-        """ Returns the number of samples in this trace. """
-        return self._n
-
     def c_slow(self):
         """
         Returns the capacitance (pF) compensated by the slow capacitance
@@ -1442,7 +1475,13 @@ class Trace(TreeNode):
         return self._c_slow * 1e12
 
     def duration(self):
-        """ Returns the total duration of this sweep's recorded data. """
+        """
+        Returns the total duration of this trace's recorded data.
+
+        This is calculated as the product of :meth:`sample_count()` and so may
+        differ from the durations returned by :meth`Stimulus.sweep_durations`
+        or the sweep interval.
+        """
         return self._n * self._dt
 
     def label(self):
@@ -1493,15 +1532,47 @@ class Trace(TreeNode):
         """
         return self._r_pipette * 1e-6
 
+    def sample_count(self):
+        """ Returns the number of samples in this trace. """
+        return self._n
+
     def times(self):
-        """ Recreates and returns a time vector for this trace. """
+        """
+        Creates and returns a time vector for this trace.
+
+        Times are returned relative to the start of the sweep, ``t0``. This
+        may be zero, but can also be a small positive or negative shift due to
+        hardware timing and channel synchronisation. To obtain the times
+        relative to the *series* start, sweep durations (or the sweep interval)
+        must be added manually. A better alternative is to access the data via
+        :meth:`Series.channel()`.
+
+        A PatchMaster stimulus can contain segments that are applied but not
+        stored. When viewing data, it is customary to omit this data entirely.
+        For example, a sequence of segments::
+
+            10ms stored
+            5 ms unstored
+            10ms stored
+
+        will be displayed as 20ms of stored data, with sampling times ranging
+        from 0 to 20ms. Myokit's implementation matches this behavior, but will
+        warn when times are requested for a stimulus with unstored segments.
+        """
+        if not self.parent().parent()._all_segments_stored:
+            warnings.warn(
+                f'Stimulus "{self.parent().parent().stimulus().label()}"'
+                ' contains segments that are applied but not stored. Returned'
+                ' trace times may not reflect actual times.')
+
+        # Note, t0 is tiny, not the sweep interval, see above.
         return self._t0 + np.arange(self._n) * self._dt
 
     def time_unit(self):
         """ Returns a string version of the units on the time axis. """
         return myokit.units.s
 
-    def values(self, ignore_zero_offset=True):
+    def values(self, ignore_zero_segment=True):
         """
         Reads and returns this trace's data.
 
@@ -1521,13 +1592,20 @@ class Trace(TreeNode):
             # n_blocks = np.ceil(self._n / points_per_block)
             raise NotImplementedError('Interleaved data is not supported.')
 
-        if ignore_zero_offset:
+        if ignore_zero_segment:
             return d * self._data_scale
         return d * self._data_scale - self._data_zero
 
     def value_unit(self):
         """ Returns a string version of the units on the data axis. """
         return self._data_unit
+
+    def zero_segment_offset(self):
+        """
+        Returns the value that will be subtracted if "Subtract Zero Segment" is
+        enabled.
+        """
+        return self._data_zero
 
 
 # (* AmplifierState    = RECORD *)
@@ -1670,15 +1748,6 @@ class AmplifierState:
     capacitance correction, the series resistance compensation (and/or
     prediction, but see below!), the filtering, the gain, and voltage offset
     corrections (zeroing and online LJP).
-
-    A notable issue is information omission is information about the series
-    compensation _prediction_ feature. By default, the level of prediction is
-    the same as the level of correction. A checkbox in the software (which the
-    manual erroneously described as an on/off switch) can be used to set both
-    values independently. If this is done, it becomes unclear what the value in
-    the file represents, as only one value is stored. For this reason, if
-    prediction is set separately from correction, both values must be noted
-    down by the experimenter and the value from the file should be ignored.
     """
     def __init__(self, handle, reader):
 
@@ -1748,7 +1817,7 @@ class AmplifierState:
         # 2 is the combined bandwidth of Filter 1 and Filter 2.
         handle.seek(i + 239)  # sF2Response = 239; (* BYTE *)
         self._filter2_type = Filter2Type(reader.read1('b'))
-        if self._filter2_type is Filter2Type.BYPASS:
+        if self._filter2_type is Filter2Type.BYPASS:  # pragma: no cover
             self._filter2_freq_solo = 0
         else:
             handle.seek(i + 24)  # sF2Frequency = 24; (* LONGREAL *)
@@ -1838,7 +1907,22 @@ class AmplifierState:
     def c_slow_auto_settings(self):
         """
         Returns a tuple with the settings used when automatically estimating
-        C-slow: (Pulse amplitude in mV, number of cycles, Timeout in s).
+        C-slow: Pulse amplitude in mV, number of cycles, Timeout in s.
+
+        The method used is described in [1]. The pulse applied will be
+        *centered on the holding potential set when ``AutoCSlow`` is called*,
+        and go up and down by the stated amplitude. For example, if the holding
+        potential is -60mV and the pulse amplitude is 5mV, it will jump to
+        -55mV and -65mV.
+
+        Note that the holding potential at the time of calling ``AutoCSlow`` is
+        not stored in the ``.dat`` file: the value returned by
+        `:meth:`v_hold()` is set when a series is recorded, and this may have
+        changed since the ``AutoCSlow`` call.
+
+        [1] Sigworth, Affolter, Neher (1995) Design of the EPC-9, a
+            computer-controlled patch-clamp amplifier. 2. Software.
+            Journal of Neuroscience Methods 56, 203-215.
 
         See :meth:`c_slow`.
         """
@@ -1871,7 +1955,7 @@ class AmplifierState:
         gain_values = (0.1, 1, 10, 100)
         try:
             return gain_values[self._cc_gain]
-        except IndexError:  # pragma: no-cover
+        except IndexError:  # pragma: no cover
             raise NotImplementedError(
                 'Unexpected value found for current clamp gain:'
                 f' {self._cc_gain}.')
@@ -1934,7 +2018,7 @@ class AmplifierState:
         For more information on Filter 1 and 2, see :class:`Filter1Setting`.
         """
         if self._filter2_type is Filter2Type.BYPASS:
-            return str(self._filter2_type)
+            return str(self._filter2_type)  # pragma: no cover
         fb = round(self._filter2_freq_both, 2)
         fs = round(self._filter2_freq_solo, 2)
         fb = int(fb) if fb == int(fb) else fb
@@ -1980,6 +2064,17 @@ class AmplifierState:
         """
         Returns the fraction of series resistance that was compensated, or 0 if
         series resistance compensation was not enabled.
+
+        **Use this value with caution**.
+        In PatchMaster, the percentage of compensation, alpha, and prediction,
+        beta, can be set separately. By default, alpha and beta are the same,
+        but if the "prediction" checkbox is selected, they can be set to
+        different values (note that the manual describes this incorrectly).
+        However, the file format does not have a separate place for storing
+        beta, and if alpha and beta differ, it will attempt to store both in
+        the same field. **As a result, if you set compensation and prediction
+        to different values, :meth:`r_series_fraction` becomes unreliable and
+        offline note taking is required.**
         """
         return self._rs_fraction if self._rs_enabled else 0
 
@@ -2005,7 +2100,7 @@ class AmplifierState:
 
         For more information, see :class:`StimulusFilterSetting`.
         """
-        return self._stimulus_filter
+        return str(self._stimulus_filter)
 
     def v_off(self):
         """ Returns the used voltage offset (in mV), also called V0. """
@@ -2015,8 +2110,8 @@ class AmplifierState:
         """
         Returns the voltage-clamp holding potential (in mV).
 
-        This is the potential last set in the amplifier window, before any
-        experiments were run.
+        This is the potential last set in the amplifier window, before the
+        experiment was run.
         """
         return self._vhold * 1e3
 
@@ -2158,7 +2253,6 @@ class StimulusFile(TreeNode):
     def __init__(self, parent):
         super().__init__(parent)
         self._version = None
-        self._time = None
 
     def _read_properties(self, handle, reader):
         # See TreeNode._read_properties
@@ -2217,29 +2311,51 @@ class Stimulus(TreeNode):
     """
     Represents a "stimulation" record.
 
-    Each ``Stimulus`` contains zero or more :class:`StimulusChannel` objects,
-    and each channel is made up out of :class:`Segment` objects.
+    Each Stimulus is made up of zero or more :class:`StimulusChannel` objects.
+    These can be in AD mode, DA mode, or both. Iterating over a
+    :class:`Stimulus` will return channels in either mode. To iterate only over
+    AD or DA channels, use :meth:`ad_channels()` and :meth:`da_channels`.
 
-    For selected stimuli, a reconstruction can be made using :meth:`protocol`
-    or :meth:`reconstruction`.
+    This class is mostly useful to access DA channel information, such as the
+    applied stimulus. For the most common stimuli, a reconstruction can be made
+    using :meth:`protocol` or :meth:`reconstruction`.
     """
     def __init__(self, parent):
         super().__init__(parent)
+        self._label = None
 
-        self._entry_name = None
-        self._sweep_count = None
-        self._sweep_interval = None  # Waiting time between sweeps (s)
+        # Sample interval. All Segment durations are an integer multiple of
+        # this interval.
         self._dt = None
 
-        # Supported channel: there should be either 0 or 1 supported DAC
-        self._supported_channel = None
+        # From experimenting with the interface, and from absence of anything
+        # to the contrary in the manual, the sweep interval is NOT necessarily
+        # an integer multiple of the
+        self._sweep_interval = None  # Waiting time between sweeps (s)
+
+        # Number of sweeps in this stimulus (same for each channel)
+        self._sweep_count = None
+
+        # Declared number of channels in AD mode or DA mode (each
+        # StimulusChannel can be in either mode or both)
+        self._n_adc_channels = None
+        self._n_dac_channels = None
+        self._da_channels = []
+        self._ad_channels = []
+
+        # The preferred DA channel, either the first found or the first found
+        # with full support.
+        self._preferred_da_channel = None
+
+        # Unsupported ramp definitions
+        self._use_scan_rates = None
 
     def _read_properties(self, handle, reader):
         # See TreeNode._read_properties
         start = handle.tell()
 
         handle.seek(start + 4)
-        self._entry_name = reader.str(32)
+        self._label = reader.str(32)
         handle.seek(start + 112)  # stSampleInterval = 112; (* LONGREAL *)
         self._dt = reader.read1('d')
         handle.seek(start + 120)  # stSweepInterval = 120; (* LONGREAL *)
@@ -2252,41 +2368,88 @@ class Stimulus(TreeNode):
         # handle.seek(start + 136)  # stFilterFactor = 136; (* LONGREAL *)
         # self._filter_factor = reader.read1('d')
 
+        handle.seek(start + 156)  # stActualAdcChannels  = 156; (* INT32 *)
+        self._n_adc_channels = reader.read1('i')
+        handle.seek(start + 160)  # stActualDacChannels  = 160; (* INT32 *)
+        self._n_dac_channels = reader.read1('i')
+
+        # Scan rates can be used to set ramp duration
+        handle.seek(start + 166)  # stUseScanRates = 166; (* BOOLEAN *)
+        self._use_scan_rates = (reader.read1('b') == 1)
+
     def _read_finalize(self):
         # See TreeNode._read_finalize
 
-        # Find supported channel, if any
+        # Find AD channels
         for c in self:
-            if c.supported():
-                m, u = c.amplifier_mode(), c.unit()
-                vc = m is AmplifierMode.VC and u is myokit.units.V
-                cc = m is AmplifierMode.CC and u is myokit.units.nA
-                if vc or cc:
-                    self._supported_channel = c
+            if c.ad_enabled():
+                self._ad_channels.append(c)
+        assert len(self._ad_channels) == self._n_adc_channels
+
+        # Find DA channels
+        for c in self:
+            if c.da_enabled():
+                self._da_channels.append(c)
+        assert len(self._da_channels) == self._n_dac_channels
+
+        # Set preferred da channel: use first supported, or simply first
+        if self._da_channels:
+            self._preferred_da_channel = self._da_channels[0]
+            for c in self._da_channels:
+                if c.supported():
+                    self._preferred_da_channel = c
                     break
+
+    def __str__(self):
+        return f'Stimulus "{self._label}"'
+
+    def ad_channels(self):
+        """
+        Returns a list containing the subset of this Stimulus's channels for
+        which AD (recording) is enabled.
+        """
+        return list(self._ad_channels)
+
+    def da_channels(self, supported_only=False):
+        """
+        Returns a list containing the subset of this Stimulus's channels for
+        which DA (output) is enabled.
+
+        If ``supported_only`` is set, only channels for which reconstruction is
+        supported are returned.
+        """
+        if supported_only:
+            return [c for c in self._da_channels if c.supported()]
+        return list(self._da_channels)
 
     def all_segments_stored(self):
         """
         Returns ``True`` if all of this stimulus's segments should be stored.
 
-        The channel to check is chosen automatically. If no supported channel
-        can be found, a :class:`NoSupportedDAChannelError` is raised.
+        A :class:`NoDAChannelError` will be raised if there is no DA channel to
+        determine this from.
         """
-        if self._supported_channel is None:
-            raise NoSupportedDAChannelError()
-        return self._supported_channel.all_segments_stored()
+        if self._preferred_da_channel is None:
+            raise NoDAChannelError  # pragma: no cover
+        return self._preferred_da_channel.all_segments_stored()
 
     def label(self):
         """ Returns this stimulus's name. """
-        return self._entry_name
+        return self._label
 
-    def protocol(self, tu='ms', vu='mV', cu='pA', n_digits=9):
+    def protocol(self, channel=None, tu='ms', vu='mV', cu='pA', n_digits=9):
         """
-        Generates a :class:`myokit.Protocol` corresponding to this stimulus, or
-        raises a ``ValueError`` if unsupported features are required.
+        Generates a :class:`myokit.Protocol` corresponding to this stimulus.
 
-        The channel to use is chosen automatically. If no supported channel can
-        be found, a :class:`NoSupportedDAChannelError` is raised.
+        If ``channel`` is ``None``, the channel will be automatically selected.
+        In this case, a :class:`NoDAChannelError` is raised if no DA channel is
+        found. If set, ``channel`` should be an integer index into this
+        Stimulus's channels (using the PatchMasterFile native indexing) or a
+        :class:`StimulusChannel` from this Stimulus.
+
+        A ``NotImplementedError`` is raised if unsupported features are used
+        in the stimulus, or if the stimulus contains segments that are not
+        stored.
 
         Support notes:
 
@@ -2297,33 +2460,56 @@ class Stimulus(TreeNode):
         - Constant segments with a zero duration are ignored.
 
         """
-        if self._supported_channel is None:
-            raise NoSupportedDAChannelError()
-        return self._supported_channel.protocol(
-            self._sweep_count, tu, vu, cu, n_digits)
+        # Get channel
+        if channel is None:
+            channel = self._preferred_da_channel
+            if channel is None:  # pragma: no cover
+                raise NoDAChannelError()
+        elif isinstance(channel, StimulusChannel):
+            if channel.parent() is not self:
+                raise ValueError('Channel from wrong stimulus')
+        else:
+            channel = self[channel]
 
-    def reconstruction(self, join_sweeps=False):
+        return channel._protocol(
+            self._sweep_count, self._sweep_interval, self._dt,
+            tu, vu, cu, n_digits)
+
+    def reconstruction(self, channel=None, join_sweeps=False):
         """
         Returns a reconstructed D/A signal corresponding to this stimulus.
 
-        The channel to use is chosen automatically. If no supported channel can
-        be found, a :class:`NoSupportedDAChannelError` is raised.
+        If ``channel`` is ``None``, the channel will be automatically selected.
+        In this case, a :class:`NoDAChannelError` is raised if no DA channel is
+        found. If set, ``channel`` should be an integer index into this
+        Stimulus's channels (using the PatchMasterFile native indexing) or a
+        :class:`StimulusChannel` from this Stimulus.
+
+        A ``NotImplementedError`` is raised if unsupported features are used
+        in the stimulus.
+
+        Points are only returned at times when recordings were made: times
+        between sweeps are not included in the returned output. If this
+        stimulus contains segments which are not stored, these are omitted from
+        the reconstruction and a warning is raised.
         """
-        if self._supported_channel is None:
-            raise NoSupportedDAChannelError()
-        return self._supported_channel.reconstruction(
+        # Get channel
+        if channel is None:
+            channel = self._preferred_da_channel
+            if channel is None:  # pragma: no cover
+                raise NoDAChannelError()
+        elif isinstance(channel, StimulusChannel):
+            if channel.parent() is not self:
+                raise ValueError('Channel from wrong stimulus')
+        else:
+            channel = self[channel]
+
+        return channel._reconstruction(
             self._sweep_count, self._sweep_interval, self._dt, join_sweeps)
 
     def sampling_interval(self):
         """ Returns this stimulus's sampling interval (in seconds). """
         return self._dt
-
-    def supported_channel(self):
-        """
-        Returns the channel in this stimulus for which a D/A signal can be
-        reconstructed, or returns ``None`` if no such channel is available.
-        """
-        return self._supported_channel
 
     def sweep_count(self):
         """ Returns this stimulus's sweep count. """
@@ -2334,33 +2520,78 @@ class Stimulus(TreeNode):
         Returns the (intended) durations of this stimulus's sweeps, as a list
         of times in seconds.
 
-        Note that this returns the actual duration of a sweep, regardless of
-        storage.
+        This method returns the duration of all segments in the sweeps, whether
+        they are stored or not. As a result, it may not match
+        :meth:`Sweep.duration()`, and is not necessarily equal to the sampling
+        interval multiplied by :meth:`sweep_sample_counts`.
+
+        By contrast, the sweep interval does not affect the returned values,
+        which only measure combined segment durations.
         """
-        d = np.array(
-            [channel.sweep_durations(self._sweep_count) for channel in self])
-        # Not sure if all durations should be the same for all channels
-        # So returning maximum per sweep
-        return np.max(d, axis=0)
+        if self._preferred_da_channel is None:  # pragma: no cover
+            raise NoDAChannelError
+        return self._preferred_da_channel._sweep_sample_counts(
+            self._sweep_count, self._dt, include_unstored=True) * self._dt
 
     def sweep_interval(self):
         """
-        Returns this stimulus's sweep interval (the intentional delay between
-        one sweep end and the next sweep start, in seconds).
+        Returns this stimulus's sweep interval, defined as the interval between
+        one sweep _starting_ and the next sweep _starting_.
+
+        Note that the interface also allows you to specify a "sweep delay",
+        defined as the interval between one sweep _ending_ and the next sweep
+        starting. This is not present in the file, so is presumably translated
+        to a sweep interval.
         """
         return self._sweep_interval
 
-    def sweep_samples(self):
+    def sweep_sample_counts(self):
         """
         Returns the (intended) number of samples stored during each of this
         stimulus's sweeps.
 
-        Unlike :meth:`sweep_durations`, this method takes storage into account.
+        No samples will be counted for segments that are not stored.
+
+        A :class:`NoDAChannelError` will be raised if there is no DA channel to
+        determine the sample counts from.
         """
-        if self._supported_channel is None:
-            raise NoSupportedDAChannelError()
-        return self._supported_channel.sweep_samples(
-            self._sweep_count, self._dt)
+        if self._preferred_da_channel is None:  # pragma: no cover
+            raise NoDAChannelError
+        return self._preferred_da_channel._sweep_sample_counts(
+            self._sweep_count, self._dt, include_unstored=False)
+
+    def sweep_starts(self):
+        """
+        Returns the (aimed for) starting time of all sweeps, relative to the
+        first.
+
+        If a sweep interval was specified, this will determine the start times.
+        If the sweep interval is zero, the starting times will be determined
+        from a DA channel. In this case, a :class:`NoDAChannelError` will be
+        raised if there is no DA channel to determine them from.
+        """
+        if self._sweep_interval == 0:
+            if self._preferred_da_channel is None:  # pragma: no cover
+                raise NoDAChannelError
+
+            starts = np.zeros(self._sweep_count, dtype=float)
+            counts = self._preferred_da_channel._sweep_sample_counts(
+                self._sweep_count, self._dt, include_unstored=True)
+            starts[1:] = np.cumsum(counts[:-1]) * self._dt
+
+        else:
+            starts = np.arange(self._sweep_count) * self._sweep_interval
+
+        return starts
+
+
+class NoDAChannelError(myokit.MyokitError):
+    """
+    Raised if a D/A channel is required, but can not be found in a
+    :class:`Stimulus`.
+    """
+    def __init__(self):  # pragma: no cover
+        super().__init__('No DA Channel found')
 
 
 #
@@ -2452,7 +2683,7 @@ class StimulusChannel(TreeNode):
         self._amplifier_mode = None
 
         # Interpretation of "voltage" in segments
-        self._holding = None
+        self._v_hold = None
         self._use_stim_scale = None
         self._use_relative = None
         self._use_file_template = None
@@ -2460,16 +2691,24 @@ class StimulusChannel(TreeNode):
         # Segment used to determine TrZeroData
         self._zero_segment = None
 
+        # AD and DA modes, assuming non zero means enabled.
+        self._ad_enabled = None
+        self._da_enabled = None
+
     def _read_properties(self, handle, reader):
         # See TreeNode._read_properties
         start = handle.tell()
 
+        handle.seek(start + 22)  # chAdcMode =  22; (* BYTE *)
+        self._ad_enabled = (reader.read1('b') != 0)
         handle.seek(start + 25)     # chAmplMode = 25; (* BYTE *)
         self._amplifier_mode = AmplifierMode(reader.read1('b'))
+        handle.seek(start + 30)     # chDacMode =  30; (* BYTE *)
+        self._da_enabled = (reader.read1('b') != 0)
 
         handle.seek(start + 40)     # chDacUnit = 40; (* String8Type *)
         self._unit = reader.str(8)
-        self._holding = reader.read1('d')
+        self._v_hold = reader.read1('d')  # chHolding =  48; (* LONGREAL *)
 
         handle.seek(start + 76)     # chStimToDacID = 76; (* SET16 *)
         flags = _StimulusChannelDACFlags(reader.read('?' * 16))
@@ -2486,18 +2725,22 @@ class StimulusChannel(TreeNode):
             self._unit = myokit.units.nA
         elif self._unit == 'V':
             self._unit = myokit.units.V
-        else:
+        else:  # pragma: no cover
             self._unit = f'Unsupported units {self._unit}'
 
     def __str__(self):
         return (f'StimulusChannel in {self._amplifier_mode} mode and units'
                 f' {self._unit}')
 
+    def ad_enabled(self):
+        """ Return ``True`` if this channel is used for AD (reading). """
+        return self._ad_enabled
+
     def all_segments_stored(self):
         """
         Returns ``True`` if all this channel's segments should be stored.
         """
-        return all(s.storage() is SegmentStorage.Stored for s in self)
+        return all(s.segment_storage() is SegmentStorage.STORED for s in self)
 
     def amplifier_mode(self):
         """
@@ -2505,23 +2748,42 @@ class StimulusChannel(TreeNode):
         """
         return self._amplifier_mode
 
-    def protocol(self, sweep_count, tu='ms', vu='mV', cu='pA', n_digits=9):
+    def da_enabled(self):
+        """ Return ``True`` if this channel is used for DA (writing). """
+        return self._da_enabled
+
+    def _protocol(self, sweep_count, sweep_interval, sampling_interval,
+                  tu='ms', vu='mV', cu='pA', n_digits=9):
         """
         Generates a :class:`myokit.Protocol` corresponding to this channel, or
         raises a ``NotImplementedError`` if unsupported features are required.
+
+        A :class:`NotImplementedError` is raised if the stimulus contains
+        segments that are not stored.
 
         See :meth:`Stimulus.protocol()` for details.
         """
         self._supported()
 
+        # Unstored segments are not supported: These seem like a very bad idea
+        # if you want to simulate the experiment.
+        if not self.all_segments_stored():
+            raise NotImplementedError(
+                'Protocol generation is not supported for stimulus'
+                f' "{self._parent._label}", which contains segments that are'
+                ' applied but not stored.')
+
         # Get durations and values
         durations = []
         values = []
-        for seg in self:    # Guaranteed to be constant by _supported() call
-            # These can throw further NotImplementedErrors:
-            durations.append(seg.durations(sweep_count))
-            values.append(seg.values(
-                sweep_count, self._holding, self._use_relative))
+        for seg in self:
+            # Guaranteed to all be stored by check above
+            durations.append(seg._sample_counts(
+                sweep_count, sampling_interval, True) * sampling_interval)
+
+            # Steps guaranteed to be constant by _supported() call
+            values.append(seg._values(
+                sweep_count, self._v_hold, self._use_relative))
 
         # Get unit conversion factors
         tf = float(myokit.Unit.conversion_factor(myokit.units.s, tu))
@@ -2531,83 +2793,80 @@ class StimulusChannel(TreeNode):
             df = float(myokit.Unit.conversion_factor(self._unit, cu))
 
         # Generate and return
-        t = 0
+        offset = 0
         p = myokit.Protocol()
         for sweep in range(sweep_count):
+            t = offset
             for segment in range(len(self)):
                 d = durations[segment][sweep]
                 v = values[segment][sweep]
-
                 if d != 0:  # Silently ignore duration=0 steps
                     p.schedule(
                         level=round(v * df, n_digits),
                         start=round(t * tf, n_digits),
-                        duration=round(d * tf, n_digits),
-                    )
+                        duration=round(d * tf, n_digits))
                     t += d
+            offset = t if sweep_interval == 0 else (1 + sweep) * sweep_interval
+
         return p
 
-    def reconstruction(self, sweep_count, sweep_interval, dt,
-                       join_sweeps=False):
+    def _reconstruction(self, sweep_count, sweep_interval, sampling_interval,
+                        join_sweeps=False):
         """
         Returns a reconstructed D/A signal corresponding to this stimulus
         channel, with the given number of sweeps.
 
-        Note: The full signal is reconstructed, regardless of whether segments
-        were set to be recorded or not.
-
-        Arguments:
-
-        ``sweep_count``
-            The number of sweeps in the reconstruction.
-        ``sweep_interval``
-            The delay between one sweep's end and the next sweep's start.
-        ``dt``
-            The sampling interval.
-        ``join_sweeps``
-            Set to ``True`` to return a tuple (``time``, ``values``) where
-            ``time`` and ``values`` are 1d arrays.
-
+        Points are only returned for times when recordings were made: times and
+        stimulus values applied between sweeps or during "Not stored" segments
+        are not included. If this situation is encountered, a warning is
+        raised.
         """
         self._supported()
 
-        # Get durations and values
-        durations = []
-        values = []
-        for seg in self:    # Guaranteed to be constant by _supported() call
-            # These can throw further NotImplementedErrors:
-            durations.append(seg.durations(sweep_count))
-            values.append(seg.values(
-                sweep_count, self._holding, self._use_relative))
+        # Warn about ignored time points, but continue
+        if not self.all_segments_stored():
+            warnings.warn(
+                f'Stimulus "{self._parent._label}" contains segments that are'
+                ' applied but not stored. The returned protocol omits these'
+                ' and so can not be used to simulate the experiment.')
 
-        # Generate
-        t = 0
-        nseg = len(self)
-        time, data = [], []
-        for sweep in range(sweep_count):
-            # Sweep duration and sample count
-            sw_duration = np.sum([durations[s][sweep] for s in range(nseg)])
-            n_samples = int(round(sw_duration / dt))
+        # Create per-sweep arrays of times and values
+        times = [[] for _ in range(sweep_count)]
+        values = [[] for _ in range(sweep_count)]
 
-            # Time
-            time.append(t + np.arange(n_samples) * dt)
-            t += sw_duration + sweep_interval
+        # Loop over segments
+        offsets = np.zeros(sweep_count, dtype=int)
+        for s in self:
+            # Note: values() returns values for unstored, but these will be
+            # filtered out by combining with _sample_counts (n will be 0)
+            vs = s._values(sweep_count, self._v_hold, self._use_relative)
+            ns = s._sample_counts(
+                sweep_count, sampling_interval, include_unstored=False)
+            for st, sv, n, v, offset in zip(times, values, ns, vs, offsets):
+                st.append(offset + np.arange(n))
 
-            # Values
-            vs = np.zeros(n_samples)
-            i = 0
-            for segment in range(nseg):
-                d = durations[segment][sweep]
-                v = values[segment][sweep]
-                n = int(round(d / dt))
-                vs[i: i + n] = v
-                i += n
-            data.append(vs)
+                # TODO: Add non-constant values here
+                sv.append(np.ones(n) * v)
+            offsets += ns
 
-        # Return
+        # Join segments
+        times = [np.concatenate(t) for t in times]
+        values = [np.concatenate(v) for v in values]
+
+        # Convert sample counts to times
+        if sweep_interval == 0:
+            for i in range(1, sweep_count):  # pragma: no cover
+                times[i] += (1 + times[i - 1][-1])
+            for i in range(sweep_count):
+                times[i] = times[i] * sampling_interval
+        else:
+            for i in range(sweep_count):
+                times[i] = i * sweep_interval + times[i] * sampling_interval
+
+        # Join if requested, and return
         if join_sweeps:
-            return np.concatenate(time), np.concatenate(data)
-        return time, data
+            return np.concatenate(times), np.concatenate(values)
+        return times, values
 
     def _supported(self):
         """
@@ -2627,7 +2886,7 @@ class StimulusChannel(TreeNode):
 
         # All segments are constant
         for seg in self:
-            if seg.segment_class() is not SegmentClass.Constant:
+            if seg.segment_class() is not SegmentClass.CONSTANT:
                 raise NotImplementedError(
                     f'Unsupported segment type: {seg.segment_class()}')
 
@@ -2658,25 +2917,15 @@ class StimulusChannel(TreeNode):
             return str(e)
         return 'Supported'
 
-    def sweep_durations(self, sweep_count):
-        """
-        Returns the (intended) durations of this channel's sweeps, as a list
-        of times in seconds.
-        """
-        d = np.array([seg.durations(sweep_count) for seg in self])
-        return d.sum(axis=0)
-
-    def sweep_samples(self, sweep_count, dt):
+    def _sweep_sample_counts(
+            self, sweep_count, sampling_interval, include_unstored):
         """
         Returns the (intended) number of samples in each of this channel's
         sweeps.
-
-        Note that, unlike :meth:`sweep_durations`, this method takes storage
-        into account.
         """
-        return np.sum(
-            np.array([s.samples(sweep_count, dt) for s in self]),
-            axis=0)
+        return np.sum(np.array([
+            s._sample_counts(sweep_count, sampling_interval, include_unstored)
+            for s in self]), axis=0)
 
     def zero_segment(self):
         """
@@ -2728,20 +2977,18 @@ class _StimulusChannelDACFlags:
 
 class AmplifierMode(enum.Enum):
     """ Amplifier mode """
-    Any = 0
+    ANY = 0
     VC = 1
     CC = 2
-    IDensity = 3
+    # IDENSITY = 3
 
     def __str__(self):
-        if self is AmplifierMode.Any:
+        if self is AmplifierMode.ANY:
             return 'any'
         elif self is AmplifierMode.VC:
             return 'voltage clamp'
-        elif self is AmplifierMode.CC:
-            return 'current clamp'
         else:
-            return 'I density'  # Can't find in manual
+            return 'current clamp'
 
 
 #
@@ -2776,7 +3023,7 @@ class Segment(TreeNode):
         self._storage = None
 
         # Value, usually voltage in V
-        self._value = None
+        self._value_base = None
         self._value_increment = None
         self._value_delta = None
         self._value_factor = None
@@ -2784,7 +3031,7 @@ class Segment(TreeNode):
         self._value_from_parameter = None
 
         # Duration, in s
-        self._duration = None
+        self._duration_base = None
         self._duration_increment = None
         self._duration_delta = None
         self._duration_factor = None
@@ -2801,14 +3048,14 @@ class Segment(TreeNode):
         self._value_increment = SegmentIncrement(reader.read1('b'))
         self._duration_increment = SegmentIncrement(reader.read1('b'))
 
-        self._value = reader.read1('d')
+        self._value_base = reader.read1('d')
         value_source = reader.read1('i')
         self._value_from_holding = (value_source == 1)
         self._value_from_parameter = (value_source > 1)
         self._value_factor = reader.read1('d')
         self._value_delta = reader.read1('d')
 
-        self._duration = reader.read1('d')
+        self._duration_base = reader.read1('d')
         duration_source = reader.read1('i')
         self._duration_from_holding = (duration_source == 1)  # Can't happen ?
         self._duration_from_parameter = (duration_source > 1)
@@ -2816,32 +3063,44 @@ class Segment(TreeNode):
         self._duration_delta = reader.read1('d')
 
     def __str__(self):
-        if self._value_from_holding:
-            v = 'Value from holding'
-        elif self._value_from_parameter:
-            v = 'Value from parameter'
-        else:
-            v = self._value_increment.format(
-                self._value, self._value_delta, self._value_factor)
-            v = f'Value {v}'
+        d = self._str(
+            self._duration_base, self._duration_delta,
+            self._duration_factor, self._duration_increment,
+            self._duration_from_holding, self._duration_from_parameter)
+        v = self._str(
+            self._value_base, self._value_delta,
+            self._value_factor, self._value_increment,
+            self._value_from_holding, self._value_from_parameter)
+        s = ''
+        if self._storage is not SegmentStorage.STORED:
+            s = f' ({self._storage})'
+        return f'{self._class} segment with duration {d} and value {v}{s}'
 
-        if self._duration_from_parameter:
-            t = 'Duration from parameter'
-        else:
-            t = self._duration_increment.format(
-                self._duration, self._duration_delta, self._duration_factor)
-            t = f'Duration {t}'
+    def _str(self, base, delta, factor, mode, from_holding, from_parameter):
+        """ Formats a value or duration. """
+        if from_holding:  # pragma: no cover
+            return 'from holding'
+        elif from_parameter:  # pragma: no cover
+            return 'from parameter'
 
-        return f'{t}; {v}'
+        if delta == 0 and factor == 1:
+            return f'{base}'
+        elif not mode.is_logarithmic():
+            if factor == 1:
+                return f'{mode}({base}, d={delta})'
+            elif delta == 0 and not mode.is_logarithmic():
+                return f'{mode}({base}, f={factor})'
+        return f'{mode}({base}, d={delta}, f={factor})'
 
     def duration_base(self):
         """
         Returns the base level (first sweep) duration for this segment, or
         ``None`` if the duration is set from a parameter.
         """
-        if self._duration_from_holding or self._duration_from_parameter:
+        if (self._duration_from_holding     # pragma: no cover
+                or self._duration_from_parameter):
             return None
-        return self._duration
+        return self._duration_base
 
     def duration_delta(self):
         """
@@ -2865,57 +3124,11 @@ class Segment(TreeNode):
         """ Returns the duration ``SegmentIncrement`` for this segment. """
         return self._duration_increment
 
-    def durations(self, sweep_count):
-        """
-        Returns the (intended) durations of this segment, for the given number
-        of sweeps.
-
-        For example, if this segment is used in a stimulus with 3 sweeps, and
-        its duration increases with 1s per sweep from a base duration of 2s,
-        the returned values would be ``[2, 3, 4]``.
-
-        Durations are returned regardless of whether data is stored or not
-        (although the "First sweep" and "Last sweep" storage modes can affect
-        the durations and so are considered by this method).
-
-        If unsupported features are encountered, a ``NotImplementedError`` is
-        raised.
-        """
-        if self._duration_from_parameter:
-            # Note: Could get these from the Series?
-            raise NotImplementedError('Segment duration set as parameter.')
-        if self._duration_from_holding:
-            raise NotImplementedError('Segment duration set as holding.')
-
-        durations = self._duration_increment.sweep_values(
-            sweep_count,
-            self._duration,
-            self._duration_delta,
-            self._duration_factor,
-        )
-        if self._storage is SegmentStorage.First:
-            durations[1:] = 0
-        elif self._storage is SegmentStorage.Last:
-            durations[:-1] = 0
-        return durations
-
     def segment_class(self):
         """ Returns this segment's :class:`SegmentClass`. """
         return self._class
 
-    def samples(self, sweep_count, dt):
-        """
-        Returns the number of samples that should be stored during this
-        segment in each sweep.
-        """
-        if self._storage is SegmentStorage.NotStored:
-            return [0] * sweep_count
-
-        # Get sweep durations. This also handles SegmentStorage.First and Last
-        durations = self.durations(sweep_count)
-        return [int(round(d / dt)) for d in durations]
-
-    def storage(self):
+    def segment_storage(self):
         """ Returns this segment's :class:`SegmentStorage`. """
         return self._storage
 
@@ -2924,9 +3137,10 @@ class Segment(TreeNode):
         Returns the base level (first sweep) value for this segment, or
         ``None`` if the value is set from a parameter or from holding.
         """
-        if self._value_from_holding or self._value_from_parameter:
+        if (self._value_from_holding    # pragma: no cover
+                or self._value_from_parameter):
             return None
-        return self._value
+        return self._value_base
 
     def value_delta(self):
         """
@@ -2950,7 +3164,68 @@ class Segment(TreeNode):
         """ Returns the value ``SegmentIncrement`` for this segment. """
         return self._value_increment
 
-    def values(self, sweep_count, holding, relative):
+    def _sample_counts(self, sweep_count, sampling_interval, include_unstored):
+        """
+        Returns the sweep durations as integer multiples of the sampling
+        interval.
+
+        For example, in a 3 sweep stimulus with 10ms sweeps and a sampling
+        interval of 2ms this will return ``[5, 5, 5]``.
+
+        This method can return the actual duration divided by the sample count,
+        if ``include_unstored=True`. Or it can return the number of stored
+        samples, if ``include_unstored=False``.
+
+        Arguments:
+
+        ``sweep_count``
+            The number of sweeps that will be run.
+        ``sampling_interval``
+            The sampling interval.
+        ``include_unstored``
+            Set to ``True`` to return the sample counts if all segments had
+            been stored.
+
+        """
+        # Setting from parameters is not supported
+        if self._duration_from_parameter:  # pragma: no cover
+            raise NotImplementedError('Segment duration from parameter.')
+
+        # Setting from holding potential shouldn't be supported
+        if self._duration_from_holding:  # pragma: no cover
+            raise NotImplementedError('Segment duration from v_hold')
+
+        # Unhandled situation: non-constant single-use segment
+        # Manual does not say what happens, not near amp right now to check
+        if self._storage in (  # pragma: no cover
+                SegmentStorage.FIRST, SegmentStorage.LAST):
+            if not (self._duration_delta == 0 and self._duration_factor == 1):
+                raise NotImplementedError(
+                    f'Unhandled case. Segment with storage {self._strage} has'
+                    f' non-constant duration: {self}.')
+
+        # Not-stored and not including unstored? Then return 0
+        stored = self._storage is SegmentStorage.STORED
+        if not (stored or include_unstored):
+            return np.zeros(sweep_count, dtype=int)
+
+        # Get durations, convert to sample counts
+        durations = self._duration_increment.values(
+            sweep_count,
+            self._duration_base,
+            self._duration_delta,
+            self._duration_factor)
+        sample_counts = np.rint(durations / sampling_interval).astype(int)
+
+        # Handle constant-valued FIRST and LAST
+        if self._storage is SegmentStorage.FIRST:  # pragma: no cover
+            sample_counts[1:] = 0
+        elif self._storage is SegmentStorage.LAST:  # pragma: no cover
+            sample_counts[:-1] = 0
+
+        return sample_counts
+
+    def _values(self, sweep_count, v_hold, relative):
         """
         Returns the target values of this segment, for the given number of
         sweeps.
@@ -2959,63 +3234,73 @@ class Segment(TreeNode):
         sweeps, and its value increases with 0.02 V per sweep from a base value
         of -0.08 V, the returned values are ``[-0.08, -0.06, -0.04, -0.02]``.
 
-        Note: These are the values for ``Constant`` segments. The
-        interpretation for other segment classes is unclear.
+        Values are returned regardless of whether the segment is stored or not.
 
         If unsupported features are encountered, a ``NotImplementedError`` is
         raised.
 
         Arguments:
 
-        ``sweep_count``
+        ``n``
             The number of sweeps
-        ``holding``
+        ``v_hold``
             The holding potential; used if the segment is defined as "at
-            holding potential" or if ``relative==True``.
+            holding potential" or if ``relative=True``.
         ``relative``
             Set to ``True`` if this segment's value is set relative to the
             holding potential.
 
         """
+        # Setting from parameters is not supported
         if self._value_from_parameter:
-            # Note: Could get these from the Series?
-            raise NotImplementedError('Segment value set as parameter.')
+            raise NotImplementedError('Segment value from parameter.')
 
-        # Always at holding potential (can ignore ``relative`` here).
-        if self._value_from_holding:
-            return [holding] * sweep_count
+        # Value from holding potential (can ignore ``relative`` here).
+        if self._value_from_holding:  # pragma: no cover
+            return np.ones(sweep_count) * v_hold
 
-        # Get values, add holding if necessary
-        values = self._value_increment.sweep_values(
+        # Unhandled situation: non-constant single-use segment
+        # Manual does not say what happens, not near amp right now to check
+        if self._storage in (  # pragma: no cover
+                SegmentStorage.FIRST, SegmentStorage.LAST):
+            if not (self._value_delta == 0 and self._value_factor == 1):
+                raise NotImplementedError(
+                    f'Unhandled case. Segment with storage {self._storage} has'
+                    f' non-constant duration: {self}.')
+
+        # Get values, adding holding potential if needed
+        values = self._value_increment.values(
             sweep_count,
-            self._value,
+            self._value_base,
             self._value_delta,
-            self._value_factor,
-        )
-        if relative:
-            return holding + values
+            self._value_factor)
+        if relative:  # pragma: no cover
+            values += v_hold
+
         return values
 
 
 class SegmentClass(enum.Enum):
     """ Type of segment """
-    Constant = 0
-    Ramp = 1
-    Continuous = 2
-    ConstSine = 3
-    Squarewave = 4
-    Chirpwave = 5
+    CONSTANT = 0
+    RAMP = 1
+    CONTINUOUS = 2
+    SINE = 3
+    SQUAREWAVE = 4
+    CHIRPWAVE = 5
+    # Photometry wave
+    # Imaging wave
 
     def __str__(self):
-        if self is SegmentClass.Constant:
+        if self is SegmentClass.CONSTANT:
             return 'Constant'
-        elif self is SegmentClass.Ramp:
+        elif self is SegmentClass.RAMP:
             return 'Ramp'
-        elif self is SegmentClass.Continuous:
+        elif self is SegmentClass.CONTINUOUS:
             return 'Continuous'
-        elif self is SegmentClass.ConstSine:
+        elif self is SegmentClass.SINE:
             return 'Sine wave'
-        elif self is SegmentClass.Squarewave:
+        elif self is SegmentClass.SQUAREWAVE:
             return 'Square wave'
         else:
             return 'Chirp wave'
@@ -3023,155 +3308,245 @@ class SegmentClass(enum.Enum):
 
 class SegmentStorage(enum.Enum):
     """ Segment storage mode """
-    NotStored = 0
-    Stored = 1
+    NOT_STORED = 0
+    STORED = 1
 
     # The next two determine more than just storage:
-    # "First Sweep: These segments are output only with the first Sweep of the
+    # "First Sweep: These segments are applied only on the first Sweep of the
     #  Series but are not stored."
-    # "Last Sweep: These segments are output only with the last Sweep of the
+    # "Last Sweep: These segments are applied only on the last Sweep of the
     #  Series but are not stored."
-    First = 2
-    Last = 3
+    FIRST = 2
+    LAST = 3
 
     def __str__(self):
-        if self is SegmentStorage.Stored:
+        if self is SegmentStorage.STORED:
             return 'Stored'
-        elif self is SegmentStorage.NotStored:
+        elif self is SegmentStorage.NOT_STORED:
             return 'Not stored'
-        elif self is SegmentStorage.First:
-            return 'Not stored, output on first sweep only'
+        elif self is SegmentStorage.FIRST:
+            return 'Not stored, applied only on first sweep'
         else:
-            return 'Not stored, output on last sweep only'
+            return 'Not stored, applied only on last sweep'
 
 
 class SegmentIncrement(enum.Enum):
-    """ Segment increment mode (for time or voltage) """
-    Increase = 0
-    Decrease = 1
-    IncreaseInterleaved = 2
-    DecreaseInterleaved = 3
-    Alternate = 4
-    LogIncrease = 5
-    LogDecrease = 6
-    LogIncreaseInterleaved = 7
-    LogDecreaseInterleaved = 8
-    LogAlternate = 9
-    # Note: The manual mentions a "toggle" mode, for V only
+    """
+    Segment increment mode (for time or voltage).
+
+    In PatchMaster v2x versions, the "Log" modes are enabled by selecting
+    "dV * factor" for values, or "dt * factor" for durations.
+
+    Values are calculated either from Equation 1::
+
+        v[i] = b * f**i + d * i
+
+    or, for logarithmic increments with ``f != 1``, from
+
+        v[i = 0] = b
+        v[i > 0] = b + d * f**(i - 1)
+
+    Where ``b`` is the specified "base" value, ``d`` is the increment (or
+    "delta"), and ``f`` is a factor.
+
+    For n-sweeps, the indices ``i`` will range from ``0`` to ``n - 1``, with an
+    ordering specified by the increment type, as detailed below.
+
+    ``INCREASE``
+        A simple ordering from 0 to ``n - 1``, with values calculated from
+        Equation 1.
+        Example indice ordering: ``0, 1, 2, 3, 4...``.
+    ``INCREASE_R``
+        Like ``INCREASE`` but in reverse: this means it does not start at ``b``
+        but ends at it.
+        Example indice ordering: ``10, 9, 8, 7, ...``.
+    ``INCREASE_L``
+        For a factor ``f == 1`` this is the same as ``INCREASE``. For a factor
+        ``f != 1`` it uses the indices of ``INCREASE`` but with Equation 2.
+    ``INCREASE_LR``
+        Like ``INCREASE_L`` but in reverse (again ending at ``b``).
+    ``INTERLEAVE``
+        Like ``INCREASE`` but with a "three steps forward one step back"
+        sequence of indices (except for the initial and final steps).
+        Example indices with 8 sweeps: ``0, 2, 1, 4, 3, 6, 5, 7``.
+        Example indices with 9 sweeps: ``0, 2, 1, 4, 3, 6, 5, 8, 7``.
+    ``INTERLEAVE_R``
+        Like ``INTERLEAVE`` but in reverse.
+        Example indices with 8 sweeps: ``7, 5, 6, 3, 4, 1, 2, 0``.
+    ``INTERLEAVE_L``
+        For a factor ``f == 1`` this is the same as ``INTERLEAVE``, for
+        ``f != 1`` it uses the same indices but Equation 2.
+    ``INTERLEAVE_LR``
+        For a factor ``f == 1`` this is the same as ``INTERLEAVE_R``, for
+        ``f != 1`` it uses the same indices but Equation 2.
+    ``ALTERNATE``
+        Indices are alternatly taken from the sequence ``0, 1, 2, ...`` or from
+        ``n-1, n-2, n-3, ...``.
+        Example indices for 8 sweeps: ``0, 7, 1, 6, 2, 5, 3, 4``.
+        Example indices for 9 sweeps: ``0, 8, 1, 7, 2, 6, 3, 5, 4``.
+    ``ALTERNATE_L``
+        For a factor ``f == 1`` this is the same as ``ALTERNATE``. For a factor
+        ``f != 1`` it uses the indices of ``ALTERNATE`` but with Equation 2.
+    ``TOGGLE``
+        Indices start at ``0``, then alternately follow ``1, 2, 3, ...`` and
+        ``-1, -2, -3, ...``. As a result, values go both up and down from
+        ``b``.
+        Example indices with 8 sweeps: ``0, 1, -1, 2, -2, 3, -3, 4``
+        Example indices with 9 sweeps: ``0, 1, -1, 2, -2, 3, -3, 4, -4``
+
+    The NEXT version of the software introduces a second Toggle mode, but this
+    is not yet supported here.
+
+    The v2x versions call the reversed options "decreasing", which is a bit
+    confusing as the values do not decrease from the base value ``b``, but
+    instead traverse the increasing sequence in reverse.
+
+    For example, an increase with ``b = 2, d = 2, f = 1`` with 4 sweeps results
+    in ``2, 4, 6, 8`` while a "decrease" with the same parameters yields
+    ``8, 6, 4, 2``.
+    """
+    INCREASE = 0
+    INCREASE_R = 1
+    INTERLEAVE = 2
+    INTERLEAVE_R = 3
+    ALTERNATE = 4
+    INCREASE_L = 5
+    INCREASE_LR = 6
+    INTERLEAVE_L = 7
+    INTERLEAVE_LR = 8
+    ALTERNATE_L = 9
+    TOGGLE_INCREMENT = 10
+    TOGGLE_POTENTIAL = 11  # TODO: The value for "toggle potential" is a guess
 
     def __str__(self):
-        if self is SegmentIncrement.Increase:
-            return 'Increase'
-        elif self is SegmentIncrement.Decrease:
-            return 'Decrease'
-        elif self is SegmentIncrement.IncreaseInterleaved:
-            return 'Interleave+'
-        elif self is SegmentIncrement.DecreaseInterleaved:
-            return 'Interleave-'
-        elif self is SegmentIncrement.Alternate:
-            return 'Alternate'
-        elif self is SegmentIncrement.LogIncrease:
-            return 'Log increase'
-        elif self is SegmentIncrement.LogDecrease:
-            return 'Log decrease'
-        elif self is SegmentIncrement.LogIncreaseInterleaved:
-            return 'Log interleave+'
-        elif self is SegmentIncrement.LogDecreaseInterleaved:
-            return 'Log interleave-'
+        if self is SegmentIncrement.INCREASE:
+            return 'increase'
+        elif self is SegmentIncrement.INCREASE_R:
+            return 'increase_rev'
+        elif self is SegmentIncrement.INCREASE_L:
+            return 'increase_log'
+        elif self is SegmentIncrement.INCREASE_LR:
+            return 'increase_log_rev'
+        elif self is SegmentIncrement.INTERLEAVE:
+            return 'interleave'
+        elif self is SegmentIncrement.INTERLEAVE_R:
+            return 'interleave_rev'
+        elif self is SegmentIncrement.INTERLEAVE_L:
+            return 'interleave_log'
+        elif self is SegmentIncrement.INTERLEAVE_LR:
+            return 'interleave_log_rev'
+        elif self is SegmentIncrement.ALTERNATE:
+            return 'alternate'
+        elif self is SegmentIncrement.ALTERNATE_L:
+            return 'alternate_log'
+        elif self is SegmentIncrement.TOGGLE_INCREMENT:
+            return 'toggle_increment'
+        elif self is SegmentIncrement.TOGGLE_POTENTIAL:
+            return 'toggle_potential'
         else:
-            return 'Log alternate'
+            raise NotImplementedError('Unhandled increment type {self}')
 
-    def format(self, base, delta, factor):
+    def is_logarithmic(self):
         """
-        Formats this increment.
-
-        Note: The manual explains about a "t * factor" and a "dt * factor"
-        mode, but it's not clear where this is stored in the file.
+        Returns true if this increment mode uses the "logarithmic" equation.
         """
-        if self.value < 5:
-            if delta == 0:
-                return f'constant at {base}'
-            return f'{self.name} from {base} with step {delta}'
+        return self in (
+            SegmentIncrement.INCREASE_L,
+            SegmentIncrement.INCREASE_LR,
+            SegmentIncrement.INTERLEAVE_L,
+            SegmentIncrement.INTERLEAVE_LR,
+            SegmentIncrement.ALTERNATE_L)
 
-        if factor == 1:
-            return f'constant at {base}'
-
-        return f'{self.name} from {base} with dt {delta} and factor {factor}'
-
-    def sweep_order(self, n_sweeps):
+    def indices(self, n):
         """
-        Returns a list of array indices in the order specified by this segment
-        increment mode.
+        Returns ``n`` indices ``i``, ordered according to this increment.
 
-        For example, for 6 sweeps and mode ``Increase``, it returns
-        ``[0, 1, 2, 3, 4, 5]``. For 5 sweeps and mode ``Alternate`` it returns
-        ``[0, 4, 1, 3, 2]``.
-
-        If unsupported features are encountered, a ``NotImplementedError`` is
-        raised.
+        Note that these are values to use in a calculation, not array indices.
+        In particular, for "toggle" the indices can be negative.
         """
         S = SegmentIncrement
-        if self in (S.Increase, S.LogIncrease):
-            return np.arange(n_sweeps)
-        elif self in (S.Decrease, S.LogDecrease):
-            return np.arange(n_sweeps - 1, -1, -1)
-        elif self in (S.IncreaseInterleaved, S.LogIncreaseInterleaved):
-            # Interleaved
-            # The pattern given in the manual is not explained and only
-            # length-6 examples are given. Easy to come up with different
-            # interpretations of what an odd-numbered sequence looks like...
-            #indices = np.arange(n_sweeps)
-            #indices[1:-1:2] = range(2, n_sweeps, 2)
-            #indices[2::2] = range(1, n_sweeps - 1, 2)
-            #return indices
-            raise NotImplementedError('Segment with interleaved increase.')
-        elif self in (S.DecreaseInterleaved, S.LogDecreaseInterleaved):
-            # Interleaved
-            # The pattern given in the manual is not explained and only
-            # length-6 examples are given. Easy to come up with different
-            # interpretations of what an odd-numbered sequence looks like...
-            #indices = np.zeros(n_sweeps) - 1#, -1, -1) - 1
-            #indices[1:-1:2] = range(n_sweeps - 3, -1, -2)
-            #indices[2:-2:2] = range(n_sweeps - 2, 2, -2)
-            #return indices
-            raise NotImplementedError('Segment with interleaved decrease.')
-        elif self is S.Alternate:
-            indices = np.zeros(n_sweeps) * np.nan
-            nh = (1 + n_sweeps) // 2
-            indices[::2] = range(0, nh, 1)
-            indices[1::2] = range(n_sweeps - 1, nh - 1, -1)
-            return indices
+        i = np.arange(n)
+        if self in (S.INCREASE, S.INCREASE_L):
+            return i
+        if self in (S.INCREASE_R, S.INCREASE_LR):
+            return i[::-1]
+        elif self in (S.INTERLEAVE, S.INTERLEAVE_L,
+                      S.INTERLEAVE_R, S.INTERLEAVE_LR):
+            # For 8 sweeps: 0, 2, 1, 4, 3, 6, 5, 7
+            # For 9 sweeps: 0, 2, 1, 4, 3, 6, 5, 8, 7
+            j = np.arange(n)
+            i[1:-1:2] = j[2::2]
+            i[2::2] = j[1:-1:2]
+            if self in (S.INTERLEAVE_R, S.INTERLEAVE_LR):
+                return i[::-1]
+            return i
+        elif self in (S.ALTERNATE, S.ALTERNATE_L):
+            # For 8 sweeps: 0, 7, 1, 6, 2, 5, 3, 4
+            # For 9 sweeps: 0, 8, 1, 7, 2, 6, 3, 5, 4
+            j = np.arange(n)
+            m = (n + 1) // 2
+            i[1::2] = j[m:][::-1]
+            i[2::2] = j[1:m]
+            return i
+        elif self is S.TOGGLE_INCREMENT:
+            # For 8 sweeps: 0, 1, -1, 2, -2, 3, -3, 4
+            # For 9 sweeps: 0, 1, -1, 2, -2, 3, -3, 4, -4
+            i[1::2] = np.arange(n // 2) + 1
+            i[2::2] = -i[1:-1:2]
+            return i
+        elif self is S.TOGGLE_POTENTIAL:
+            warnings.warn(f'Untested increment mode "{self}".')
+            # I think this should work as below, but the manual example looks
+            # like it has a sign error.
+            # For 4 sweeps: 0, 1, 0, 1
+            # For 5 sweeps: 0, 1, 0, 1, 0
+            i[1::2] = 1
+            i[2::2] = 0
+            return i
+        else:
+            raise NotImplementedError('Unhandled increment type {self}')
 
-    def sweep_values(self, n_sweeps, base, delta, factor):
+    def values(self, n, base, delta, factor):
         """
-        Returns the sequence specified by this order for the given number of
-        sweeps, base level, and "delta" or "factor" increments.
+        Returns ``n`` values or durations taken on by segments in this
+        increment mode.
 
-        For example, for mode "Increasing" with a base of -80, a delta of 10,
-        and 4 sweeps, it returns [-80, -70, -60, -50].
+        Arguments:
+
+        ``n``
+            The number of sweeps that will be run.
+        ``base``
+            The base "Voltage" or "Duration" value.
+        ``delta``
+            The "Increment" value used to update "Voltage" or "Duration"
+        ``factor``
+            The "Factor" value used to update "Voltage" or "Duration"
+
         """
-        # Logarithmic increments are not supported (because I don't understand
-        # how to select between the two logarithmic equations given in the
-        # manual).
-        if self.value > 4:
-            if factor == 1:
-                return np.ones(n_sweeps) * base
+        # The NEXT manual says factor must in in [0.01, 10], but in the v2x
+        # manuals an example with f=-1 is given (although this example looks
+        # to be incorrect for the delta!=0 cases).
+        assert factor != 0, 'Unexpected factor = 0'
+
+        # Avoid numpy error on integer factor**-1
+        factor = float(factor)
+
+        # Toggle modes only use the increment. Assuming factor must always be 1
+        if (self.value > 9) and factor != 1:
             raise NotImplementedError(
-                'Segment with logarithmic increments or decrements.')
-        elif delta == 0:
-            return np.ones(n_sweeps) * base
+                f'Unexpected factor != 1 in increment mode {self}')
 
-        values = base + delta * np.arange(n_sweeps)
-        return values[self.sweep_order(n_sweeps)]
+        # Get indices
+        i = self.indices(n)
 
+        # Non-logarithmic
+        if factor == 1 or not self.is_logarithmic():
+            return base * factor**i + delta * i
 
-class NoSupportedDAChannelError(myokit.MyokitError):
-    """
-    Raised if no channel can be found in a stimulus to convert to a D/A
-    signal or protocol.
-    """
-    def __init__(self):
-        super().__init__('No supported DAC Channel found')
+        # Logarithmic, with odd decision about i=0
+        v = base + delta * factor**(i - 1)
+        v[i == 0] = base
+        return v
 
 
 #

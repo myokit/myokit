@@ -5,9 +5,11 @@ This page lists the main changes made to Myokit in each release.
 ## Unreleased
 - Added
 - Changed
+  - [#1274](https://github.com/myokit/myokit/pull/1274) Unit tests were added for `myokit.formats.heka.PatchMasterFile`. Several fixes were made and parts of the interface were changed. A full list of changes is available in the linked PR.
 - Deprecated
 - Removed
 - Fixed
+  - [#1274](https://github.com/myokit/myokit/pull/1274) The `SweepSource` interface has been clarified to say that points in a stimulus that were applied but not recorded (i.e. holding time between sweeps, or PatchMaster "Not stored" segments), will not be included in the output of `da()`.
   - [#1272](https://github.com/myokit/myokit/pull/1272) The DiffSL exporter no longer writes an empty `in_i { }` tensor when no inputs are given.
 
 ## [1.41.0] - 2026-11-19

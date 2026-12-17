@@ -72,7 +72,7 @@ stimuli, channels, and segments.
 
 .. autoclass:: AmplifierMode
 
-.. autoclass:: NoSupportedDAChannelError
+.. autoclass:: NoDAChannelError
 
 "Amplifier file" classes
 ------------------------

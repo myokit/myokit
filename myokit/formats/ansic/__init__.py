@@ -4,9 +4,9 @@
 # This file is part of Myokit.
 # See https://github.com/myokit/myokit for copyright, sharing, and licensing.
 #
-from ._ewriter import (
+from ._ewriter import (  # noqa: F401
     AnsiCExpressionWriter,
-    CBasedExpressionWriter,  # noqa: F401
+    CBasedExpressionWriter,
 )
 from ._exporter import (
     AnsiCCableExporter,

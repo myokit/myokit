@@ -112,6 +112,7 @@ ignore = [
     "SIM102",   # Collapsible if-statements
     "SIM103",   # Return condition directly
     "SIM114",   # Combine if branches
+    "SIM117",   # Nested with statements
     "TRY002",   # Don't raise Exception
     "UP031",    # Replace %s style with {} style .format
 ]
@@ -128,7 +129,6 @@ source = ["myokit"]
 omit = [
     "myokit/gui/*",
     "myokit/__main__.py",
-    "myokit/formats/heka/*",
 ]
 
 [tool.coverage.report]

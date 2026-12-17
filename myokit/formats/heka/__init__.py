@@ -14,7 +14,7 @@ from ._patchmaster import ( # noqa
     Filter1Setting,
     Filter2Type,
     Group,
-    NoSupportedDAChannelError,
+    NoDAChannelError,
     PatchMasterFile,
     PulsedFile,
     Segment,
