@@ -672,6 +672,12 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertTrue(i.supports_protocol())
         p = i.protocol(self.path, 'E-261', 5)
         self.assertEqual(p, self.root[0][5].da_protocol(0))
+        self.assertRaisesRegex(
+            ValueError, 'A group and series are required.',
+            i.protocol, self.path, 'E-261')
+        self.assertRaisesRegex(
+            ValueError, 'A group and series are required.',
+            i.protocol, self.path, series=5)
 
 
 class HekaTestSuite:
