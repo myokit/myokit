@@ -317,6 +317,11 @@ class PatchMasterFileTest(unittest.TestCase):
             ValueError, 'Channel from wrong stimulus',
             st.reconstruction, self.root[0][1].stimulus()[0])
 
+        # Test on multi-sweep case with sweep_interval == 0
+        # with WarningCollector() as c:
+        #    ts0, vs0 = self.root[0][8].da(0, join_sweeps=True)
+        # No supported one in tests
+
     def test_log(self):
         # Test DataLog generation.
         s = self.root[0][0]
@@ -471,16 +476,37 @@ class PatchMasterFileTest(unittest.TestCase):
         self.assertIsInstance(sw[0], heka.Trace)
 
     def test_trace(self):
-        # Test less popular trace methods
+        # Test less popular Trace methods
         tr = self.root[0][0][0][0]
         self.assertEqual(tr.time_unit(), myokit.units.s)
 
     def test_stimulus(self):
-        # Test less popular stimulus methods
+        # Test less popular Stimulus methods
         st = self.root[0][0].stimulus()
         self.assertEqual(str(st), 'Stimulus "unit-test-1"')
         self.assertEqual(st.ad_channels(), [st[0], st[1]])
         self.assertEqual(st.da_channels(), [st[0]])
+
+    def test_stimulus_channel(self):
+        # Test less popular StimulusChannel methods
+        st = self.root[0][0].stimulus()[0]
+        self.assertEqual(
+            str(st), 'StimulusChannel in voltage clamp mode and units [V]')
+
+    def test_segment_info(self):
+        # Tests segment value/duration info methods
+        # (not used in reconstruction)
+        s = self.root[0][0].stimulus()[0][0]
+        self.assertEqual(s.duration_base(), 0.01)
+        self.assertEqual(s.duration_delta(), 0)
+        self.assertEqual(s.duration_factor(), 1)
+        self.assertEqual(
+            s.duration_increment_mode(), heka.SegmentIncrement.INCREASE_L)
+        self.assertEqual(s.value_base(), 0)
+        self.assertEqual(s.value_delta(), 0)
+        self.assertEqual(s.value_factor(), 1)
+        self.assertEqual(
+            s.value_increment_mode(), heka.SegmentIncrement.INCREASE)
 
     def test_increments(self):
         # Test the segment increments

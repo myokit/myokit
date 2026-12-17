@@ -1140,7 +1140,7 @@ class Series(TreeNode, myokit.formats.SweepSource):
                 cf = a.c_fast_detailed()
                 out.append(f'  C fast (amp1, amp2, tau2): {cf[0]} pF, {cf[1]}'
                            f' pF, {cf[2]} us')
-            else:
+            else:  # pragma: no cover
                 out.append('  C fast compensation: not enabled')
             # C slow
             if a.c_slow_enabled():
@@ -2571,7 +2571,7 @@ class Stimulus(TreeNode):
         raised if there is no DA channel to determine them from.
         """
         if self._sweep_interval == 0:
-            if self._preferred_da_channel is None:
+            if self._preferred_da_channel is None:  # pragma: no cover
                 raise NoDAChannelError
 
             starts = np.zeros(self._sweep_count, dtype=float)
@@ -2590,7 +2590,7 @@ class NoDAChannelError(myokit.MyokitError):
     Raised if a D/A channel is required, but can not be found in a
     :class:`Stimulus`.
     """
-    def __init__(self):
+    def __init__(self):  # pragma: no cover
         super().__init__('No DA Channel found')
 
 
@@ -2725,7 +2725,7 @@ class StimulusChannel(TreeNode):
             self._unit = myokit.units.nA
         elif self._unit == 'V':
             self._unit = myokit.units.V
-        else:
+        else:  # pragma: no cover
             self._unit = f'Unsupported units {self._unit}'
 
     def __str__(self):
@@ -2855,7 +2855,7 @@ class StimulusChannel(TreeNode):
 
         # Convert sample counts to times
         if sweep_interval == 0:
-            for i in range(1, sweep_count):
+            for i in range(1, sweep_count):  # pragma: no cover
                 times[i] += (1 + times[i - 1][-1])
             for i in range(sweep_count):
                 times[i] = times[i] * sampling_interval
@@ -3100,7 +3100,7 @@ class Segment(TreeNode):
         if (self._duration_from_holding     # pragma: no cover
                 or self._duration_from_parameter):
             return None
-        return self._duration
+        return self._duration_base
 
     def duration_delta(self):
         """
@@ -3140,7 +3140,7 @@ class Segment(TreeNode):
         if (self._value_from_holding    # pragma: no cover
                 or self._value_from_parameter):
             return None
-        return self._value
+        return self._value_base
 
     def value_delta(self):
         """
@@ -3188,16 +3188,17 @@ class Segment(TreeNode):
 
         """
         # Setting from parameters is not supported
-        if self._duration_from_parameter:
+        if self._duration_from_parameter:  # pragma: no cover
             raise NotImplementedError('Segment duration from parameter.')
 
         # Setting from holding potential shouldn't be supported
-        if self._duration_from_holding:
+        if self._duration_from_holding:  # pragma: no cover
             raise NotImplementedError('Segment duration from v_hold')
 
         # Unhandled situation: non-constant single-use segment
         # Manual does not say what happens, not near amp right now to check
-        if self._storage in (SegmentStorage.FIRST, SegmentStorage.LAST):
+        if self._storage in (  # pragma: no cover
+                SegmentStorage.FIRST, SegmentStorage.LAST):
             if not (self._duration_delta == 0 and self._duration_factor == 1):
                 raise NotImplementedError(
                     f'Unhandled case. Segment with storage {self._strage} has'
@@ -3217,9 +3218,9 @@ class Segment(TreeNode):
         sample_counts = np.rint(durations / sampling_interval).astype(int)
 
         # Handle constant-valued FIRST and LAST
-        if self._storage is SegmentStorage.FIRST:
+        if self._storage is SegmentStorage.FIRST:  # pragma: no cover
             sample_counts[1:] = 0
-        elif self._storage is SegmentStorage.LAST:
+        elif self._storage is SegmentStorage.LAST:  # pragma: no cover
             sample_counts[:-1] = 0
 
         return sample_counts
@@ -3255,12 +3256,13 @@ class Segment(TreeNode):
             raise NotImplementedError('Segment value from parameter.')
 
         # Value from holding potential (can ignore ``relative`` here).
-        if self._value_from_holding:
+        if self._value_from_holding:  # pragma: no cover
             return np.ones(sweep_count) * v_hold
 
         # Unhandled situation: non-constant single-use segment
         # Manual does not say what happens, not near amp right now to check
-        if self._storage in (SegmentStorage.FIRST, SegmentStorage.LAST):
+        if self._storage in (  # pragma: no cover
+                SegmentStorage.FIRST, SegmentStorage.LAST):
             if not (self._value_delta == 0 and self._value_factor == 1):
                 raise NotImplementedError(
                     f'Unhandled case. Segment with storage {self._storage} has'
@@ -3272,7 +3274,7 @@ class Segment(TreeNode):
             self._value_base,
             self._value_delta,
             self._value_factor)
-        if relative:
+        if relative:  # pragma: no cover
             values += v_hold
 
         return values
